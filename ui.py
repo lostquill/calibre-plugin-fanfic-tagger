@@ -87,6 +87,8 @@ def convert_html(path, mi, progress):
     try:
         with open(log_path, 'wb') as log:
             p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
+            if progress is not None:
+                progress.show()  # a conversion always takes a few seconds
             while p.poll() is None:
                 QApplication.processEvents()
                 if progress is not None and progress.wasCanceled():
@@ -161,13 +163,15 @@ class PreviewDialog(QDialog):
                 value = res[family]
                 if col == C_SHIP:
                     cb.setEditable(True)  # a ship missing from the list can be typed in
+                    # (an editable list is drawn as a text field: give it the colour of the other lists)
+                    cb.lineEdit().setStyleSheet('QLineEdit { background: palette(button); color: palette(button-text); }')
                     if relationships:
                         cb.setToolTip('Relations de la fic :\n' + '\n'.join(relationships))
                 if value and cb.findText(value) < 0:
                     cb.addItem(value)
                 cb.setCurrentIndex(max(0, cb.findText(value)))
                 if family in res['doubts']:
-                    cb.setStyleSheet(f'QComboBox {{ border: 2px solid {TO_CHECK.name()}; }}')
+                    cb.setStyleSheet(f'QComboBox {{ border: 2px solid {TO_CHECK.name()}; background: palette(button); }}')
                 # the wheel must not change a tag while scrolling through the table
                 cb.wheelEvent = lambda ev: ev.ignore()
                 t.setCellWidget(i, col, cb)
@@ -353,7 +357,8 @@ class FanficTaggerAction(InterfaceAction):
         progress = QProgressDialog('Ajout des livres…', 'Annuler', 0, len(files), self.gui)
         progress.setWindowTitle(NAME)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
+        # (shown only when the import takes a while: for one quick file it would just flash, unpainted)
+        progress.setMinimumDuration(600)
         added, duplicates, not_ao3, errors, ids = [], [], [], [], []
         for n, path in enumerate(files):
             name = os.path.basename(path)
