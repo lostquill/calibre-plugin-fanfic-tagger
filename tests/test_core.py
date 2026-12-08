@@ -109,6 +109,8 @@ class ReadEpub(unittest.TestCase):
             (('Hermione Granger & Draco Malfoy',), '', True),                  # friendship, not a ship
             (('Wednesday Addams/Xavier Thorpe (Wednesday)',), 'Wenvier', False),
             (('Ron Weasley/Lavender Brown',), '', True),
+            (('Draco Malfoy/Original Female Character(s)',), 'Draco / OC', False),
+            (('Draco/Reader',), 'Draco / OC', False),
         )
         for relationships, ship, doubt in cases:
             _, r = self.tags({'a.xhtml': ao3_preface(relationships=relationships)})
@@ -142,6 +144,18 @@ class ReadEpub(unittest.TestCase):
         info, r = self.tags({'a.xhtml': '<html><body><p>A novel.</p></body></html>'}, existing={'publisher': 'Gallimard'})
         self.assertIsNone(info['source'])
         self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']), ('Book', '', '', '', ''))
+
+    def test_older_era_tag_is_kept(self):
+        page = {'a.xhtml': ao3_preface(published='2021-03-04')}
+        _, r = self.tags(page, existing={'tags': ['Old Fic']})          # older than the site's date: kept
+        self.assertEqual((r['era'], 'era' in r['doubts']), ('Old Fic', False))
+        _, r = self.tags({'a.xhtml': ao3_preface(published='2012-03-04')}, existing={'tags': ['Modern Fic']})
+        self.assertEqual(r['era'], 'Old Fic')                           # more recent than the site's date: corrected
+
+    def test_other_fanfiction_archives(self):
+        for publisher in ('Internet Archives', 'LiveJournal', 'Granger Enchanted', 'harrypotterfanfiction.com'):
+            _, r = self.tags({'a.xhtml': '<html><body><p>text</p></body></html>'}, existing={'publisher': publisher})
+            self.assertEqual(r['type'], 'Fanfiction', publisher)
 
     def test_fallback_on_calibre_data(self):
         # an AO3 book whose EPUB has lost its preface: publisher and existing tags are used

@@ -30,6 +30,21 @@ HTML_EXTENSIONS = ('.html', '.htm')
 AO3_CHAPTERS = "//h:h2[@class='toc-heading' or @class='heading']"
 
 
+MOBI_FORMATS = ('MOBI', 'ORIGINAL_MOBI', 'AZW3', 'AZW')
+
+
+def mobi_info(path):
+    '''What a MOBI file says about the fic (same result as core.read_epub).'''
+    from calibre.ebooks.mobi.reader.mobi6 import MobiReader
+    from calibre.utils.logging import Log
+    reader = MobiReader(path, Log())
+    reader.extract_text()
+    markup = reader.mobi_html
+    if isinstance(markup, bytes):
+        markup = markup.decode('utf-8', 'replace')
+    return core.read_markup([markup[:400000]])
+
+
 def ao3_metadata(meta):
     '''Calibre metadata for an AO3 HTML download (meta: result of core.read_ao3_html).'''
     from calibre.ebooks.metadata.book.base import Metadata
@@ -241,6 +256,14 @@ class FanficTaggerAction(InterfaceAction):
                     info = core.read_epub(path)
                 except Exception:
                     traceback.print_exc()
+            else:
+                # no EPUB: the front page is read from the MOBI, without converting it
+                mobi = next((db.format_abspath(book_id, f) for f in MOBI_FORMATS if db.has_format(book_id, f)), None)
+                if mobi:
+                    try:
+                        info = mobi_info(mobi)
+                    except Exception:
+                        traceback.print_exc()
             year = getattr(mi.pubdate, 'year', 0) or 0
             existing = {'publisher': mi.publisher, 'tags': list(mi.tags or ()), 'year': year if year > 1000 else None,
                         'words': db.field_for(col, book_id) if col else None}
@@ -250,8 +273,8 @@ class FanficTaggerAction(InterfaceAction):
                 except Exception:
                     traceback.print_exc()
             result = core.compute_tags(info, existing, cp)
-            if not path and result['type'] == core.TYPE_FANFIC:
-                result['notes'].insert(0, 'pas d\'EPUB : seules les données de Calibre ont servi')
+            if not path and info is None and result['type'] == core.TYPE_FANFIC:
+                result['notes'].insert(0, 'ni EPUB ni MOBI lisible : seules les données de Calibre ont servi')
             rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
                          'tags': existing['tags'], 'result': result})
         progress.setValue(len(ids))

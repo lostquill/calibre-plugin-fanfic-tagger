@@ -12,7 +12,7 @@ Select books, click **Fanfic Tagger**, and a preview window shows the tags propo
 
 | Family | Tags | Rule |
 |---|---|---|
-| Type | `Fanfiction`, `Book` | AO3, FanFiction.net or Wattpad → `Fanfiction`; anything else → `Book` (and nothing more) |
+| Type | `Fanfiction`, `Book` | AO3, FanFiction.net, Wattpad, or a publisher that is another fanfiction archive (LiveJournal, Granger Enchanted, harrypotterfanfiction.com, Internet Archive) → `Fanfiction`; anything else → `Book` (and nothing more) |
 | Ship | `Dramione`, `Tomione`… | The fic's relationships, matched against a configurable list |
 | Rating | `Rated E`, `Rated M`, `Rated T`, `Rated G`, `Not Rated` | The site's rating |
 | Length | `One Shot`, `Short Fic`, `Long Fic`, `Huge Fic` | One chapter → `One Shot`; up to 50,000 words → short; up to 250,000 → long; above → huge |

@@ -17,6 +17,7 @@ Dreomione = Hermione Granger / Draco Malfoy / Theodore Nott
 Tomione = Hermione Granger / Tom Riddle | Tom Marvolo Riddle | Tom Riddle Jr.
 Drarry = Draco Malfoy / Harry Potter
 Druna = Draco Malfoy / Luna Lovegood
+Draco / OC = Draco Malfoy | Draco / Original Female Character(s) | Original Female Character | Original Character(s) | Reader | You | OC
 Theomione = Hermione Granger / Theodore Nott
 Fremione = Hermione Granger / Fred Weasley
 Sirione = Hermione Granger / Sirius Black
@@ -50,6 +51,8 @@ FANFIC_SOURCES = {
     'ao3': ('archive of our own', 'archiveofourown', 'ao3'),
     'ffn': ('fanfiction.net', 'fanfiction net', 'ffn'),
     'wattpad': ('wattpad',),
+    # other fanfiction archives: recognised by the publisher only, their EPUBs carry no known front page
+    'other': ('livejournal', 'granger enchanted', 'harrypotterfanfiction', 'internet archive'),
 }
 
 DEFAULT_PREFS = {'ships': DEFAULT_SHIPS, 'oneshot_tag': 'One Shot', 'short_max': 50000, 'long_max': 250000}
@@ -120,10 +123,16 @@ def read_epub(path):
     '''What the EPUB says about the fic. Unknown values are None (or an empty list).
     source: 'ao3', 'ffn', 'wattpad' or None; rating: as written by the site;
     relationships: list of 'Character/Character'; year: year of first publication.'''
-    info = empty_info()
     with zipfile.ZipFile(path) as z:
         opf_name, opf = _opf(z)
         first_pages = [_read(z, p) for p in _pages(z, opf_name, opf)[:5]]
+    return read_markup(first_pages, opf)
+
+
+def read_markup(first_pages, opf=''):
+    '''Same as read_epub, from the HTML of the book's first pages (and its OPF file, if any).
+    Also used for MOBI files, whose text Calibre extracts as one HTML page.'''
+    info = empty_info()
     opf_lower = opf.lower()
 
     # --- the front page: the first of the first pages that carries the statistics
@@ -413,6 +422,12 @@ def compute_tags(info, existing, prefs):
         r['notes'].append('année prise dans Calibre')
     r['year'] = year
     r['era'] = era_tag(year)
+    # an era tag already on the book that is OLDER than the site's date is kept: the site only
+    # knows when the fic was posted there, the reader may know it is a repost of an older one
+    kept = [e for e in ERAS if e.lower() in tags_lower]
+    if r['era'] and len(kept) == 1 and ERAS.index(kept[0]) < ERAS.index(r['era']):
+        r['era'] = kept[0]
+        r['notes'].append('époque plus ancienne conservée')
     if not r['era']:
         r['doubts'].add('era')
         r['notes'].append('année de publication inconnue')
