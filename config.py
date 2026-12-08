@@ -1,0 +1,89 @@
+#!/usr/bin/env python
+# "Fanfic Tagger" plugin: settings (Preferences > Plugins > Fanfic Tagger > Customize).
+
+import os
+
+from calibre.gui2 import choose_dir
+from calibre.utils.config import JSONConfig
+from qt.core import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QWidget
+
+from calibre_plugins.fanfic_tagger import core
+
+prefs = JSONConfig('plugins/fanfic_tagger')
+prefs.defaults['import_folder'] = ''       # empty = "epub" folder next to the library
+prefs.defaults['recycle'] = True           # after import, send the added EPUBs to the recycle bin
+prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
+for key, value in core.DEFAULT_PREFS.items():
+    prefs.defaults[key] = value
+
+
+def core_prefs():
+    return {key: prefs[key] for key in core.DEFAULT_PREFS}
+
+
+def import_folder(library_path):
+    '''Folder where downloaded EPUBs land.'''
+    if prefs['import_folder']:
+        return prefs['import_folder']
+    return os.path.join(os.path.dirname(os.path.normpath(library_path)), 'epub')
+
+
+class ConfigWidget(QWidget):
+
+    def __init__(self):
+        QWidget.__init__(self)
+        f = QFormLayout(self)
+
+        self.folder = QLineEdit(prefs['import_folder'], self)
+        self.folder.setPlaceholderText('vide : dossier « epub » à côté de la bibliothèque')
+        self.folder.setMinimumWidth(380)
+        b = QPushButton('Parcourir…', self)
+        b.clicked.connect(self.browse)
+        h = QHBoxLayout()
+        h.addWidget(self.folder)
+        h.addWidget(b)
+        f.addRow('Dossier à importer :', h)
+
+        self.recycle = QCheckBox('Après l\'import, envoyer à la corbeille les EPUB ajoutés', self)
+        self.recycle.setChecked(prefs['recycle'])
+        f.addRow('', self.recycle)
+
+        self.words_column = QLineEdit(prefs['words_column'], self)
+        self.words_column.setToolTip('Nom de recherche de la colonne personnalisée à remplir avec le nombre de mots. Vide : aucune.')
+        f.addRow('Colonne du nombre de mots :', self.words_column)
+
+        self.oneshot_tag = QLineEdit(prefs['oneshot_tag'], self)
+        f.addRow('Étiquette des fics à un seul chapitre :', self.oneshot_tag)
+        self.short_max = self.threshold(prefs['short_max'])
+        f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
+        self.long_max = self.threshold(prefs['long_max'])
+        f.addRow(f'« {core.LENGTH_LONG} » jusqu\'à (au-delà : « {core.LENGTH_HUGE} ») :', self.long_max)
+
+        f.addRow(QLabel('Ships, un par ligne : <b>Étiquette = Personnage / Personnage</b>. '
+                        'L\'ordre des lignes est l\'ordre de priorité quand une fic en contient plusieurs. '
+                        '« | » sépare les variantes d\'un nom.'))
+        self.ships = QPlainTextEdit(prefs['ships'], self)
+        self.ships.setMinimumSize(560, 260)
+        f.addRow(self.ships)
+
+    def threshold(self, value):
+        s = QSpinBox(self)
+        s.setRange(1000, 10000000)
+        s.setSingleStep(10000)
+        s.setSuffix(' mots')
+        s.setValue(value)
+        return s
+
+    def browse(self):
+        d = choose_dir(self, 'fanfic-tagger-import-folder', 'Dossier des EPUB à importer')
+        if d:
+            self.folder.setText(d)
+
+    def save_settings(self):
+        prefs['import_folder'] = self.folder.text().strip()
+        prefs['recycle'] = self.recycle.isChecked()
+        prefs['words_column'] = self.words_column.text().strip()
+        prefs['oneshot_tag'] = self.oneshot_tag.text().strip() or core.DEFAULT_PREFS['oneshot_tag']
+        prefs['short_max'] = self.short_max.value()
+        prefs['long_max'] = max(self.long_max.value(), self.short_max.value())
+        prefs['ships'] = self.ships.toPlainText().strip() + '\n'

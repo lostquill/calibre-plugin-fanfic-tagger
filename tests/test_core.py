@@ -1,0 +1,211 @@
+#!/usr/bin/env python
+# Tests of core.py on small EPUBs built on the fly, shaped like the real downloads.
+#   "C:\Program Files\Calibre2\calibre-debug.exe" -e tests\test_core.py
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import core  # noqa: E402
+
+PREFS = dict(core.DEFAULT_PREFS)
+
+CONTAINER = '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>'
+
+
+def opf(pages, extra=''):
+    items = ''.join(f'<item id="p{i}" href="{p}" media-type="application/xhtml+xml"/>' for i, p in enumerate(pages))
+    spine = ''.join(f'<itemref idref="p{i}"/>' for i in range(len(pages)))
+    return f'<package><metadata>{extra}</metadata><manifest>{items}</manifest><spine>{spine}</spine></package>'
+
+
+def make_epub(folder, pages, extra=''):
+    '''pages: {file name: html}, in reading order.'''
+    path = os.path.join(folder, 'book.epub')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('META-INF/container.xml', CONTAINER)
+        z.writestr('content.opf', opf(list(pages), extra))
+        for name, markup in pages.items():
+            z.writestr(name, markup)
+    return path
+
+
+def ao3_preface(rating='Explicit', relationships=('Hermione Granger/Draco Malfoy',), published='2021-03-04',
+                words='123,456', chapters='30/30'):
+    rel = ', '.join(f'<a href="https://archiveofourown.org/tags/x">{r}</a>' for r in relationships)
+    return f'''<html><body><div id="preface"><p class="message"><b>Title</b><br/>Posted originally on the
+<a href="https://archiveofourown.org/">Archive of Our Own</a> at
+<a href="https://archiveofourown.org/works/1">https://archiveofourown.org/works/1</a>.</p>
+<div class="meta"><dl class="tags">
+<dt>Rating:</dt><dd><a href="https://archiveofourown.org/tags/{rating}">{rating}</a></dd>
+<dt>Category:</dt><dd><a href="x">F/M</a></dd>
+<dt>Relationships:</dt><dd>{rel}</dd>
+<dt>Additional Tags:</dt><dd><a href="x">Slow Burn</a>, <a href="x">Past Hermione Granger/Ron Weasley</a></dd>
+<dt>Stats:</dt><dd>
+  Published: {published}
+  Completed: 2022-01-01
+  Words: {words}
+  Chapters: {chapters}
+</dd></dl></div></div></body></html>'''
+
+
+FICHUB = '''<html><body><h1>Vows</h1><p><b>By: attica</b></p><p>Summary. WIP</p>
+<p>Status: complete</p><p>Published: 2012-08-21</p><p>Updated: 2016-09-27</p>
+<p>Words: 61026</p><p>Chapters: 13</p>
+<p>Rated: Fiction M - Language: English - Genre: Romance/Angst - Characters: Hermione G., Draco M. - Reviews: 1,186 - Favs: 1,075</p>
+<p>Original source: <a href="https://www.fanfiction.net/s/8450536/1/Vows">https://www.fanfiction.net/s/8450536/1/Vows</a></p>
+</body></html>'''
+
+
+class ReadEpub(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def tags(self, pages, extra='', existing=None):
+        info = core.read_epub(make_epub(self.tmp.name, pages, extra))
+        return info, core.compute_tags(info, existing or {}, PREFS)
+
+    def test_ao3(self):
+        info, r = self.tags({'a.xhtml': ao3_preface(), 'b.xhtml': '<html><body><p>Chapter</p></body></html>'})
+        self.assertEqual(info['source'], 'ao3')
+        self.assertEqual((info['year'], info['words'], info['chapters'], info['chapters_planned']), (2021, 123456, 30, 30))
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']),
+                         ('Fanfiction', 'Dramione', 'Rated E', 'Long Fic', 'Modern Fic'))
+        self.assertEqual(r['doubts'], set())
+        self.assertTrue(r['words_exact'])
+
+    def test_ao3_thresholds(self):
+        for words, chapters, published, length, era in (
+            ('50,000', '5/5', '2009-12-31', 'Short Fic', 'Very Old Fic'),
+            ('50,001', '5/5', '2010-01-01', 'Long Fic', 'Old Fic'),
+            ('250,000', '5/5', '2015-01-01', 'Long Fic', 'Contemporary Fic'),
+            ('250,001', '5/5', '2019-12-31', 'Huge Fic', 'Contemporary Fic'),
+            ('80,000', '1/1', '2020-01-01', 'One Shot', 'Modern Fic'),
+        ):
+            _, r = self.tags({'a.xhtml': ao3_preface(words=words, chapters=chapters, published=published)})
+            self.assertEqual((r['length'], r['era']), (length, era), (words, chapters, published))
+
+    def test_ao3_ratings(self):
+        for site, tag in (('Mature', 'Rated M'), ('Teen And Up Audiences', 'Rated T'),
+                          ('General Audiences', 'Rated G'), ('Not Rated', 'Not Rated')):
+            _, r = self.tags({'a.xhtml': ao3_preface(rating=site)})
+            self.assertEqual(r['rating'], tag)
+
+    def test_ships(self):
+        cases = (
+            (('Draco Malfoy/Hermione Granger',), 'Dramione', False),
+            (('Hermione Granger/Ron Weasley', 'Hermione Granger/Draco Malfoy'), 'Dramione', False),
+            (('Hermione Granger/Draco Malfoy/Theodore Nott',), 'Dreomione', False),
+            (('Hermione Granger/Tom Riddle | Voldemort',), 'Tomione', True),   # Tomione and Hermivort both match
+            (('Hermione Granger/Voldemort',), 'Hermivort', False),
+            # a trio wins over the pairs it contains, without doubt
+            (('Hermione Granger/Draco Malfoy', 'Hermione Granger/Theodore Nott',
+              'Hermione Granger/Draco Malfoy/Theodore Nott'), 'Dreomione', False),
+            (('Hermione Granger/Draco Malfoy', 'Draco Malfoy/Harry Potter'), 'Dramione', True),
+            (('Hermione Granger & Draco Malfoy',), '', True),                  # friendship, not a ship
+            (('Wednesday Addams/Xavier Thorpe (Wednesday)',), 'Wenvier', False),
+            (('Ron Weasley/Lavender Brown',), '', True),
+        )
+        for relationships, ship, doubt in cases:
+            _, r = self.tags({'a.xhtml': ao3_preface(relationships=relationships)})
+            self.assertEqual((r['ship'], 'ship' in r['doubts']), (ship, doubt), relationships)
+
+    def test_fichub(self):
+        info, r = self.tags({'introduction.xhtml': FICHUB, 'chap_1.xhtml': '<html><body>x</body></html>'})
+        self.assertEqual(info['source'], 'ffn')
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']),
+                         ('Fanfiction', 'Dramione', 'Rated M', 'Long Fic', 'Old Fic'))
+        self.assertEqual(r['doubts'], {'ship'})  # two characters without brackets: to be checked
+
+    def test_wattpad(self):
+        extra = ('<dc:publisher>Wattpad</dc:publisher><dc:date>2023-07-05T21:59:46Z</dc:date>'
+                 '<meta name="tags" content="darkromance, dramione, harrypotter"></meta><meta name="mature" content="1"></meta>')
+        path = make_epub(self.tmp.name, {'t.xhtml': '<html><body><img/></body></html>',
+                                         'c.xhtml': '<html><body><p>one two three don\'t</p></body></html>'}, extra)
+        info = core.read_epub(path)
+        self.assertEqual((info['source'], info['year'], info['rating']), ('wattpad', 2023, 'Mature'))
+        self.assertEqual(core.count_words(path), 4)
+        r = core.compute_tags(info, {'words': 60000}, PREFS)
+        self.assertEqual((r['ship'], r['rating'], r['length'], r['era']), ('Dramione', 'Rated M', 'Long Fic', 'Modern Fic'))
+        self.assertEqual(r['doubts'], {'length'})  # estimated word count
+        # without the mature flag, a Wattpad story is general
+        info = core.read_epub(make_epub(self.tmp.name, {'t.xhtml': '<html><body>x</body></html>'},
+                                        '<dc:publisher>Wattpad</dc:publisher>'))
+        r = core.compute_tags(info, {'words': 1000, 'year': 2021}, PREFS)
+        self.assertEqual((r['rating'], 'rating' in r['doubts']), ('Rated G', False))
+
+    def test_book(self):
+        info, r = self.tags({'a.xhtml': '<html><body><p>A novel.</p></body></html>'}, existing={'publisher': 'Gallimard'})
+        self.assertIsNone(info['source'])
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']), ('Book', '', '', '', ''))
+
+    def test_fallback_on_calibre_data(self):
+        # an AO3 book whose EPUB has lost its preface: publisher and existing tags are used
+        existing = {'publisher': 'Archive of Our Own', 'year': 2026, 'words': 30000,
+                    'tags': ['Fanworks', 'Explicit', 'Hermione Granger/Draco Malfoy']}
+        _, r = self.tags({'a.xhtml': '<html><body><p>text</p></body></html>'}, existing=existing)
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length']), ('Fanfiction', 'Dramione', 'Rated E', 'Short Fic'))
+        self.assertEqual(r['era'], '')  # Calibre's date is the download date for AO3: not used
+        self.assertEqual(r['doubts'], {'length', 'era'})
+
+
+class ReadAo3Html(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, markup):
+        path = os.path.join(self.tmp.name, 'Some_Work.html')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(markup)
+        return path
+
+    def test_ao3_download(self):
+        preface = ao3_preface(rating='Mature', relationships=('Hermione Granger/Draco Malfoy', 'Harry Potter/Ginny Weasley'))
+        preface = preface.replace('<dt>Stats:</dt>', '<dt>Language:</dt><dd>English</dd><dt>Series:</dt>'
+                                  '<dd>Part 2 of <a href="https://archiveofourown.org/series/1">The Series</a></dd><dt>Stats:</dt>')
+        preface = preface.replace('</dl></div>', '</dl><h1>Hermione&#39;s Diary</h1><div class="byline">by '
+                                  '<a rel="author" href="x">First</a>, <a rel="author" href="y">Second</a></div>'
+                                  '<p>Summary</p><blockquote class="userstuff"><p>The summary.</p></blockquote></div>')
+        meta = core.read_ao3_html(self.write(preface.replace('</body>', '<div id="chapters" class="userstuff"><h1>No</h1></div></body>')))
+        self.assertEqual(meta['title'], "Hermione's Diary")
+        self.assertEqual(meta['authors'], ['First', 'Second'])
+        self.assertEqual(meta['summary'], '<p>The summary.</p>')
+        self.assertEqual(meta['tags'], ['Fanworks', 'Mature', 'F/M', 'Hermione Granger/Draco Malfoy', 'Harry Potter/Ginny Weasley',
+                                        'Slow Burn', 'Past Hermione Granger/Ron Weasley'])
+        self.assertEqual((meta['language'], meta['series'], meta['series_index']), ('English', 'The Series', 2))
+        self.assertEqual((meta['url'], meta['published']), ('https://archiveofourown.org/works/1', '2021-03-04'))
+
+    def test_other_html_is_refused(self):
+        self.assertIsNone(core.read_ao3_html(self.write('<html><body><p>Just a page.</p></body></html>')))
+
+
+class MergeTags(unittest.TestCase):
+
+    def test_adds_next_to_site_tags(self):
+        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Long Fic', 'era': 'Modern Fic'}
+        self.assertEqual(core.merge_tags(['Fanworks', 'Explicit'], chosen, PREFS),
+                         ['Fanworks', 'Explicit', 'Fanfiction', 'Dramione', 'Rated E', 'Long Fic', 'Modern Fic'])
+
+    def test_replaces_within_family_and_is_idempotent(self):
+        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Long Fic', 'era': 'Modern Fic'}
+        before = ['Explicit', 'Fanfiction', 'dramione', 'Rated M', 'Short Fic', 'Modern Fic', 'Drarry']
+        after = core.merge_tags(before, chosen, PREFS)
+        self.assertEqual(after, ['Explicit', 'Fanfiction', 'dramione', 'Modern Fic', 'Drarry', 'Rated E', 'Long Fic'])
+        self.assertEqual(core.merge_tags(after, chosen, PREFS), after)
+
+    def test_empty_choice_changes_nothing(self):
+        chosen = {'type': '', 'ship': '', 'rating': '', 'length': '', 'era': ''}
+        self.assertEqual(core.merge_tags(['Rated M', 'Short Fic'], chosen, PREFS), ['Rated M', 'Short Fic'])
+
+
+if __name__ == '__main__':
+    # (under calibre-debug the __main__ module is Calibre's, so the test classes are named here)
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (ReadEpub, ReadAo3Html, MergeTags))
+    sys.exit(not unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful())

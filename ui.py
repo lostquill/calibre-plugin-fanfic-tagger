@@ -1,0 +1,377 @@
+#!/usr/bin/env python
+# "Fanfic Tagger" plugin: toolbar button, menu, folder import, preview window.
+# Identifiers and comments are in English; the text shown to the user is in French.
+
+import datetime
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+
+from calibre.gui2 import error_dialog, info_dialog
+from calibre.gui2.actions import InterfaceAction
+from qt.core import (
+    QApplication, QBrush, QColor, QComboBox, QDialog, QDialogButtonBox, QLabel, QMenu, QProgressDialog, Qt,
+    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+)
+
+from calibre_plugins.fanfic_tagger import core
+from calibre_plugins.fanfic_tagger.config import core_prefs, import_folder, prefs
+
+NAME = 'Fanfic Tagger'
+# preview columns
+C_CHECK, C_TITLE, C_AUTHOR, C_TYPE, C_SHIP, C_RATING, C_LENGTH, C_ERA, C_WORDS, C_YEAR, C_NOTES = range(11)
+FAMILY_COLUMNS = {C_TYPE: 'type', C_SHIP: 'ship', C_RATING: 'rating', C_LENGTH: 'length', C_ERA: 'era'}
+TO_CHECK = QColor('#e0a030')
+HTML_EXTENSIONS = ('.html', '.htm')
+# what counts as a chapter heading in an AO3 HTML download (also used for the table of contents)
+AO3_CHAPTERS = "//h:h2[@class='toc-heading' or @class='heading']"
+
+
+def ao3_metadata(meta):
+    '''Calibre metadata for an AO3 HTML download (meta: result of core.read_ao3_html).'''
+    from calibre.ebooks.metadata.book.base import Metadata
+    from calibre.utils.date import utc_tz
+    from calibre.utils.localization import canonicalize_lang
+    mi = Metadata(meta['title'], meta['authors'])
+    mi.tags = meta['tags']
+    mi.publisher = 'Archive of Our Own'
+    if meta['summary']:
+        mi.comments = meta['summary']
+    lang = canonicalize_lang(meta['language']) if meta['language'] else None
+    if lang:
+        mi.languages = [lang]
+    if meta['series']:
+        mi.series, mi.series_index = meta['series'], float(meta['series_index'] or 1)
+    if meta['published']:
+        y, m, d = (int(x) for x in meta['published'].split('-'))
+        mi.pubdate = datetime.datetime(y, m, d, 12, tzinfo=utc_tz)
+    if meta['url']:
+        mi.set_identifier('url', meta['url'])
+    return mi
+
+
+def convert_html(path, mi, progress):
+    '''Converts an AO3 HTML download to EPUB with Calibre's own converter, in a separate
+    process so the interface stays alive. Returns the path of a temporary EPUB carrying the
+    metadata `mi`, or None if the user cancelled.'''
+    from calibre.ebooks.metadata.meta import set_metadata
+    from calibre.ptempfile import PersistentTemporaryFile
+    exe = os.path.join(os.path.dirname(sys.executable), 'ebook-convert' + ('.exe' if sys.platform == 'win32' else ''))
+    if not os.path.exists(exe):
+        exe = shutil.which('ebook-convert') or exe
+    with PersistentTemporaryFile(suffix='.epub') as f:
+        dest = f.name
+    with PersistentTemporaryFile(suffix='.log') as f:
+        log_path = f.name
+    args = [exe, path, dest, '--input-encoding', 'utf-8', '--title', mi.title, '--authors', ' & '.join(mi.authors),
+            '--chapter', AO3_CHAPTERS, '--level1-toc', AO3_CHAPTERS]
+    flags = 0x08000000 if sys.platform == 'win32' else 0  # no console window
+    try:
+        with open(log_path, 'wb') as log:
+            p = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
+            while p.poll() is None:
+                QApplication.processEvents()
+                if progress is not None and progress.wasCanceled():
+                    p.kill()
+                    p.wait()
+                    os.remove(dest)
+                    return None
+                time.sleep(0.05)
+        if p.returncode != 0 or not os.path.getsize(dest):
+            with open(log_path, 'rb') as log:
+                tail = log.read().decode('utf-8', 'replace')[-3000:]
+            os.remove(dest)
+            raise RuntimeError('ebook-convert failed:\n' + tail)
+    finally:
+        try:
+            os.remove(log_path)
+        except OSError:
+            pass
+    with open(dest, 'r+b') as f:
+        set_metadata(f, mi, 'epub')
+    return dest
+
+
+class PreviewDialog(QDialog):
+    '''Proposed tags, one row per book. Each tag can be corrected in its drop-down list; the
+    orange cells are the ones the plugin could not determine with certainty.'''
+
+    def __init__(self, rows, cp, parent=None):
+        QDialog.__init__(self, parent)
+        self.setWindowTitle(f'{NAME} : étiquettes proposées')
+        self.rows = rows
+        ships = [label for label, _ in core.parse_ships(cp['ships'])]
+        options = {
+            C_TYPE: core.TYPES, C_SHIP: ships, C_RATING: core.RATINGS, C_ERA: core.ERAS,
+            C_LENGTH: [cp['oneshot_tag'], core.LENGTH_SHORT, core.LENGTH_LONG, core.LENGTH_HUGE],
+        }
+
+        l = QVBoxLayout(self)
+        n_doubts = sum(1 for row in rows if row['result']['doubts'])
+        msg = f'{len(rows)} livre(s).'
+        if n_doubts:
+            msg += f' <b>{n_doubts} à vérifier</b> : les cases orange sont incertaines ou vides.'
+        msg += ' Les étiquettes sont ajoutées à celles du livre ; décochez une ligne pour ne pas y toucher.'
+        label = QLabel(msg, self)
+        label.setWordWrap(True)
+        l.addWidget(label)
+
+        t = self.table = QTableWidget(len(rows), 11, self)
+        t.setHorizontalHeaderLabels(['', 'Titre', 'Auteur', 'Type', 'Ship', 'Rating', 'Longueur', 'Époque', 'Mots', 'Publié', 'Remarques'])
+        t.verticalHeader().setVisible(False)
+        t.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        for i, row in enumerate(rows):
+            res = row['result']
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            check.setCheckState(Qt.CheckState.Checked)
+            t.setItem(i, C_CHECK, check)
+            words = '' if not res['words'] else f"{res['words']:,}".replace(',', ' ') + ('' if res['words_exact'] else ' (≈)')
+            for col, text in ((C_TITLE, row['title']), (C_AUTHOR, row['authors']), (C_WORDS, words),
+                              (C_YEAR, str(res['year'] or '')), (C_NOTES, ' ; '.join(res['notes']))):
+                item = QTableWidgetItem(text)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(text)
+                t.setItem(i, col, item)
+            relationships = res.get('relationships')
+            if relationships:
+                t.item(i, C_NOTES).setToolTip('Relations de la fic :\n' + '\n'.join(relationships))
+            for col, family in FAMILY_COLUMNS.items():
+                cb = QComboBox(t)
+                cb.addItem('')
+                cb.addItems(options[col])
+                value = res[family]
+                if col == C_SHIP:
+                    cb.setEditable(True)  # a ship missing from the list can be typed in
+                    if relationships:
+                        cb.setToolTip('Relations de la fic :\n' + '\n'.join(relationships))
+                if value and cb.findText(value) < 0:
+                    cb.addItem(value)
+                cb.setCurrentIndex(max(0, cb.findText(value)))
+                if family in res['doubts']:
+                    cb.setStyleSheet(f'QComboBox {{ border: 2px solid {TO_CHECK.name()}; }}')
+                # the wheel must not change a tag while scrolling through the table
+                cb.wheelEvent = lambda ev: ev.ignore()
+                t.setCellWidget(i, col, cb)
+            if res['doubts']:
+                t.item(i, C_NOTES).setForeground(QBrush(TO_CHECK))
+        t.resizeColumnsToContents()
+        t.setColumnWidth(C_TITLE, min(320, max(160, t.columnWidth(C_TITLE))))
+        t.setColumnWidth(C_AUTHOR, min(160, t.columnWidth(C_AUTHOR)))
+        t.setColumnWidth(C_SHIP, max(130, t.columnWidth(C_SHIP)))
+        t.horizontalHeader().setStretchLastSection(True)
+        l.addWidget(t)
+
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText('Appliquer')
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText('Annuler')
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        l.addWidget(bb)
+        self.resize(1250, min(820, 190 + 34 * len(rows)))
+
+    def choices(self):
+        '''[(row, {'type': ..., 'ship': ..., ...})] for the checked rows.'''
+        result = []
+        for i, row in enumerate(self.rows):
+            if self.table.item(i, C_CHECK).checkState() == Qt.CheckState.Checked:
+                result.append((row, {f: self.table.cellWidget(i, col).currentText().strip() for col, f in FAMILY_COLUMNS.items()}))
+        return result
+
+
+class FanficTaggerAction(InterfaceAction):
+    name = NAME
+    action_spec = (NAME, None, 'Étiqueter les fanfictions sélectionnées : ship, rating, longueur, époque', None)
+    popup_type = QToolButton.ToolButtonPopupMode.MenuButtonPopup
+    action_type = 'current'
+    dont_add_to = frozenset(['context-menu-device'])
+
+    def genesis(self):
+        icon = get_icons('images/icon.png', NAME)  # noqa: F821 (provided by Calibre to plugin modules)
+        self.qaction.setIcon(icon)
+        self.qaction.triggered.connect(self.tag_selection)
+        m = QMenu(self.gui)
+        self.qaction.setMenu(m)
+        self.create_menu_action(m, 'fanfic-tagger-tag', 'Étiqueter les livres sélectionnés', icon=icon,
+                                triggered=self.tag_selection)
+        self.create_menu_action(m, 'fanfic-tagger-import', 'Importer le dossier (EPUB, HTML d\'AO3), puis étiqueter',
+                                icon='add_book.png', triggered=self.import_books)
+        m.addSeparator()
+        self.create_menu_action(m, 'fanfic-tagger-configure', 'Configurer…', icon='config.png', triggered=self.configure)
+
+    def configure(self):
+        self.interface_action_base_plugin.do_user_config(self.gui)
+
+    # ------------------------------------------------------------ tagging
+
+    def tag_selection(self):
+        ids = self.gui.library_view.get_selected_ids()
+        if not ids:
+            return error_dialog(self.gui, NAME, 'Aucun livre sélectionné.', show=True)
+        self.tag_books(ids)
+
+    def words_column(self, db):
+        col = prefs['words_column']
+        if col and col in db.field_metadata.all_field_keys() and db.field_metadata[col]['datatype'] in ('int', 'float'):
+            return col
+        return None
+
+    def analyse(self, ids):
+        db = self.gui.current_db.new_api
+        cp = core_prefs()
+        col = self.words_column(db)
+        progress = QProgressDialog('Lecture des EPUB…', 'Annuler', 0, len(ids), self.gui)
+        progress.setWindowTitle(NAME)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(600)
+        rows = []
+        for n, book_id in enumerate(ids):
+            progress.setValue(n)
+            QApplication.processEvents()
+            if progress.wasCanceled():
+                return None
+            mi = db.get_metadata(book_id)
+            path = next((db.format_abspath(book_id, f) for f in ('EPUB', 'ORIGINAL_EPUB') if db.has_format(book_id, f)), None)
+            info = None
+            if path:
+                try:
+                    info = core.read_epub(path)
+                except Exception:
+                    traceback.print_exc()
+            year = getattr(mi.pubdate, 'year', 0) or 0
+            existing = {'publisher': mi.publisher, 'tags': list(mi.tags or ()), 'year': year if year > 1000 else None,
+                        'words': db.field_for(col, book_id) if col else None}
+            if info and not info['words'] and not existing['words'] and (info['source'] or core.source_from_publisher(mi.publisher)):
+                try:
+                    existing['words'] = core.count_words(path)
+                except Exception:
+                    traceback.print_exc()
+            result = core.compute_tags(info, existing, cp)
+            if not path and result['type'] == core.TYPE_FANFIC:
+                result['notes'].insert(0, 'pas d\'EPUB : seules les données de Calibre ont servi')
+            rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
+                         'tags': existing['tags'], 'result': result})
+        progress.setValue(len(ids))
+        return rows
+
+    def tag_books(self, ids):
+        rows = self.analyse(list(ids))
+        if not rows:
+            return
+        cp = core_prefs()
+        d = PreviewDialog(rows, cp, self.gui)
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        db = self.gui.current_db.new_api
+        col = self.words_column(db)
+        tags, words = {}, {}
+        for row, chosen in d.choices():
+            new_tags = core.merge_tags(row['tags'], chosen, cp)
+            if new_tags != row['tags']:
+                tags[row['id']] = new_tags
+            res = row['result']
+            if col and res['words_exact'] and res['words'] != db.field_for(col, row['id']):
+                words[row['id']] = res['words']
+        if tags:
+            db.set_field('tags', tags)
+        if words:
+            db.set_field(col, words)
+        changed = set(tags) | set(words)
+        if changed:
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(changed)
+        self.gui.status_bar.show_message(f'{NAME} : {len(changed)} livre(s) mis à jour', 5000)
+
+    # ------------------------------------------------------------ folder import
+
+    def import_books(self):
+        from calibre.ebooks.metadata.meta import get_metadata
+        from calibre.utils.recycle_bin import delete_file
+        legacy_db = self.gui.current_db
+        folder = import_folder(legacy_db.library_path)
+        if not os.path.isdir(folder):
+            return error_dialog(self.gui, NAME, f'Le dossier à importer est introuvable :<br>{folder}<br><br>'
+                                'Il se règle par le menu du bouton, « Configurer… ».', show=True)
+        files = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(('.epub',) + HTML_EXTENSIONS))
+        if not files:
+            return info_dialog(self.gui, NAME, f'Aucun EPUB ni HTML dans {folder}.', show=True)
+
+        progress = QProgressDialog('Ajout des livres…', 'Annuler', 0, len(files), self.gui)
+        progress.setWindowTitle(NAME)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        added, duplicates, not_ao3, errors, ids = [], [], [], [], []
+        for n, path in enumerate(files):
+            name = os.path.basename(path)
+            progress.setValue(n)
+            progress.setLabelText(name)
+            QApplication.processEvents()
+            if progress.wasCanceled():
+                break
+            converted = None
+            try:
+                if path.lower().endswith(HTML_EXTENSIONS):
+                    # an AO3 "HTML" download: rebuild the EPUB that AO3 would have given
+                    meta = core.read_ao3_html(path)
+                    if meta is None:
+                        not_ao3.append(name)
+                        continue
+                    mi = ao3_metadata(meta)
+                    if legacy_db.new_api.find_identical_books(mi):
+                        duplicates.append(name)
+                        continue
+                    progress.setLabelText(f'{name} : conversion en EPUB…')
+                    converted = convert_html(path, mi, progress)
+                    if converted is None:  # cancelled
+                        break
+                    epub = converted
+                else:
+                    with open(path, 'rb') as f:
+                        mi = get_metadata(f, 'epub')
+                    epub = path
+                new_ids, dups = legacy_db.new_api.add_books([(mi, {'EPUB': epub})], add_duplicates=False, dbapi=legacy_db)
+                if new_ids:
+                    ids.extend(new_ids)
+                    added.append(path)
+                elif dups:
+                    duplicates.append(name)
+            except Exception:
+                errors.append(name + '\n' + traceback.format_exc())
+            finally:
+                if converted:
+                    try:
+                        os.remove(converted)
+                    except OSError:
+                        pass
+        progress.setValue(len(files))
+
+        if ids:
+            legacy_db.data.books_added(ids)
+            self.gui.library_view.model().books_added(len(ids))
+            self.gui.tags_view.recount()
+        not_recycled = []
+        if prefs['recycle']:
+            for path in added:
+                try:
+                    delete_file(path)
+                except Exception:
+                    not_recycled.append(os.path.basename(path))
+
+        msg = f'{len(ids)} livre(s) ajouté(s)'
+        msg += ', leurs fichiers sont partis à la corbeille.' if prefs['recycle'] and added else '.'
+        if duplicates:
+            msg += f'<br><br>{len(duplicates)} déjà dans la bibliothèque, laissé(s) dans le dossier :<br>' + '<br>'.join(duplicates)
+        if not_ao3:
+            msg += f'<br><br>{len(not_ao3)} fichier(s) HTML qui ne sont pas des téléchargements d\'AO3, laissé(s) dans le dossier :<br>' + '<br>'.join(not_ao3)
+        if not_recycled:
+            msg += '<br><br>Impossible d\'envoyer à la corbeille :<br>' + '<br>'.join(not_recycled)
+        if errors:
+            error_dialog(self.gui, NAME, msg + f'<br><br>{len(errors)} fichier(s) en erreur (voir les détails).',
+                         det_msg='\n\n'.join(errors), show=True)
+        elif duplicates or not_ao3 or not_recycled or not ids:
+            info_dialog(self.gui, NAME, msg, show=True)
+        if ids:
+            self.gui.library_view.select_rows(ids, using_ids=True)
+            self.tag_books(ids)
