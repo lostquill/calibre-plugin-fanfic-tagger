@@ -214,9 +214,9 @@ class FanficTaggerAction(InterfaceAction):
                                 triggered=self.tag_selection)
         self.create_menu_action(m, 'fanfic-tagger-import', 'Importer le dossier (EPUB, HTML d\'AO3), puis étiqueter',
                                 icon='add_book.png', triggered=lambda: self.import_books())
-        self.create_menu_action(m, 'fanfic-tagger-import-other', 'Importer un autre dossier…',
+        self.create_menu_action(m, 'fanfic-tagger-import-other', 'Importer un autre dossier, puis étiqueter',
                                 icon='document_open.png', triggered=self.import_other_folder)
-        self.create_menu_action(m, 'fanfic-tagger-import-files', 'Importer des fichiers…',
+        self.create_menu_action(m, 'fanfic-tagger-import-files', 'Importer des fichiers, puis étiqueter',
                                 icon='mimetypes/epub.png', triggered=self.import_files)
         m.addSeparator()
         self.create_menu_action(m, 'fanfic-tagger-configure', 'Configurer…', icon='config.png', triggered=self.configure)

@@ -54,7 +54,7 @@ The folder may also contain AO3 **HTML** downloads, for the times when AO3 only 
 
 The import folder defaults to an `epub` folder next to the library folder. It can be changed in the settings.
 
-**Importer un autre dossier…** does the same from a folder picked on the spot, and **Importer des fichiers…** from one or several files picked by hand. Both first show what is about to be imported and what will happen to the files.
+**Importer un autre dossier, puis étiqueter** does the same from a folder picked on the spot, and **Importer des fichiers, puis étiqueter** from one or several files picked by hand. Both first show what is about to be imported and what will happen to the files.
 
 ## Installation
 
