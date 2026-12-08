@@ -2,7 +2,7 @@
 
 A Calibre plugin that automatically tags fanfiction (AO3, FanFiction.net, Wattpad) with ship, rating, length and era, based on the EPUB's metadata. It can also import a folder of freshly downloaded EPUBs and tag them in the same go.
 
-Version 1.0.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
+Version 1.1.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
 
 This is a personal tool, shared as is: the tags and thresholds are the ones I use in my own library. Feel free to use or adapt it, but expect no support.
 
@@ -53,6 +53,8 @@ The button's menu has **Importer le dossier (EPUB, HTML d'AO3), puis étiqueter*
 The folder may also contain AO3 **HTML** downloads, for the times when AO3 only offers that format. Each one is converted to EPUB with Calibre's own converter and gets the metadata an AO3 EPUB would carry: title, author, summary, tags, series, language, plus the work's address and its real publication date. HTML files that are not AO3 downloads are left alone and listed.
 
 The import folder defaults to an `epub` folder next to the library folder. It can be changed in the settings.
+
+**Importer un autre dossier…** does the same from a folder picked on the spot, and **Importer des fichiers…** from one or several files picked by hand. Both first show what is about to be imported and what will happen to the files.
 
 ## Installation
 

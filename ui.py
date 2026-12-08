@@ -10,7 +10,7 @@ import sys
 import time
 import traceback
 
-from calibre.gui2 import error_dialog, info_dialog
+from calibre.gui2 import choose_dir, choose_files, error_dialog, info_dialog, question_dialog
 from calibre.gui2.actions import InterfaceAction
 from qt.core import (
     QApplication, QBrush, QColor, QComboBox, QDialog, QDialogButtonBox, QLabel, QMenu, QProgressDialog, Qt,
@@ -213,7 +213,11 @@ class FanficTaggerAction(InterfaceAction):
         self.create_menu_action(m, 'fanfic-tagger-tag', 'Étiqueter les livres sélectionnés', icon=icon,
                                 triggered=self.tag_selection)
         self.create_menu_action(m, 'fanfic-tagger-import', 'Importer le dossier (EPUB, HTML d\'AO3), puis étiqueter',
-                                icon='add_book.png', triggered=self.import_books)
+                                icon='add_book.png', triggered=lambda: self.import_books())
+        self.create_menu_action(m, 'fanfic-tagger-import-other', 'Importer un autre dossier…',
+                                icon='document_open.png', triggered=self.import_other_folder)
+        self.create_menu_action(m, 'fanfic-tagger-import-files', 'Importer des fichiers…',
+                                icon='mimetypes/epub.png', triggered=self.import_files)
         m.addSeparator()
         self.create_menu_action(m, 'fanfic-tagger-configure', 'Configurer…', icon='config.png', triggered=self.configure)
 
@@ -309,17 +313,42 @@ class FanficTaggerAction(InterfaceAction):
 
     # ------------------------------------------------------------ folder import
 
-    def import_books(self):
+    def import_other_folder(self):
+        '''Same import, from a folder chosen on the spot instead of the configured one.'''
+        folder = choose_dir(self.gui, 'fanfic-tagger-import-other-folder', 'Dossier à importer (EPUB ou HTML AO3)')
+        if folder:
+            self.import_books(folder, confirm=True)
+
+    def import_files(self):
+        '''Same import, for files picked one by one.'''
+        files = choose_files(self.gui, 'fanfic-tagger-import-files', 'Fichiers à importer (EPUB ou HTML AO3)',
+                             filters=[('EPUB, HTML', ['epub', 'html', 'htm'])], all_files=False, select_only_single_file=False)
+        if files:
+            self.import_books(files=sorted(files), confirm=True)
+
+    def import_books(self, folder=None, confirm=False, files=None):
         from calibre.ebooks.metadata.meta import get_metadata
         from calibre.utils.recycle_bin import delete_file
         legacy_db = self.gui.current_db
-        folder = import_folder(legacy_db.library_path)
-        if not os.path.isdir(folder):
-            return error_dialog(self.gui, NAME, f'Le dossier à importer est introuvable :<br>{folder}<br><br>'
-                                'Il se règle par le menu du bouton, « Configurer… ».', show=True)
-        files = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(('.epub',) + HTML_EXTENSIONS))
-        if not files:
-            return info_dialog(self.gui, NAME, f'Aucun EPUB ni HTML dans {folder}.', show=True)
+        if files:
+            folder = os.path.dirname(files[0])
+            where = '<br>'.join(os.path.basename(f) for f in files[:15]) + ('<br>…' if len(files) > 15 else '')
+        else:
+            if not folder:
+                folder = import_folder(legacy_db.library_path)
+            if not os.path.isdir(folder):
+                return error_dialog(self.gui, NAME, f'Le dossier à importer est introuvable :<br>{folder}<br><br>'
+                                    'Il se règle par le menu du bouton, « Configurer… ».', show=True)
+            files = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(('.epub',) + HTML_EXTENSIONS))
+            if not files:
+                return info_dialog(self.gui, NAME, f'Aucun EPUB ni HTML dans {folder}.', show=True)
+            where = f'{len(files)} fichier(s) EPUB ou HTML dans :<br>{folder}'
+        if confirm:
+            # files or a folder picked by hand: say what will happen to the files before touching them
+            fate = ('Les fichiers ajoutés seront ensuite envoyés à la corbeille.' if prefs['recycle']
+                    else 'Les fichiers resteront à leur place.')
+            if not question_dialog(self.gui, NAME, f'{where}<br><br>{fate}<br><br>Importer ?'):
+                return
 
         progress = QProgressDialog('Ajout des livres…', 'Annuler', 0, len(files), self.gui)
         progress.setWindowTitle(NAME)
