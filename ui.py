@@ -45,6 +45,14 @@ def mobi_info(path):
     return core.read_markup([markup[:400000]])
 
 
+def pump(seconds):
+    '''Lets the interface draw itself for a moment.'''
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 def ao3_metadata(meta):
     '''Calibre metadata for an AO3 HTML download (meta: result of core.read_ao3_html).'''
     from calibre.ebooks.metadata.book.base import Metadata
@@ -357,8 +365,12 @@ class FanficTaggerAction(InterfaceAction):
         progress = QProgressDialog('Ajout des livres…', 'Annuler', 0, len(files), self.gui)
         progress.setWindowTitle(NAME)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
-        # (shown only when the import takes a while: for one quick file it would just flash, unpainted)
-        progress.setMinimumDuration(600)
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+        progress.show()
+        # the window needs a moment to be drawn before the work starts, or it stays blank
+        shown = time.monotonic()
+        pump(0.15)
         added, duplicates, not_ao3, errors, ids = [], [], [], [], []
         for n, path in enumerate(files):
             name = os.path.basename(path)
@@ -402,6 +414,8 @@ class FanficTaggerAction(InterfaceAction):
                         os.remove(converted)
                     except OSError:
                         pass
+        # (kept on screen long enough to be read as a loader, not a flash)
+        pump(shown + 0.7 - time.monotonic())
         progress.setValue(len(files))
 
         if ids:
