@@ -13,6 +13,7 @@ prefs = JSONConfig('plugins/fanfic_tagger')
 prefs.defaults['import_folder'] = ''       # empty = "epub" folder next to the library
 prefs.defaults['recycle'] = True           # after import, send the added EPUBs to the recycle bin
 prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
+prefs.defaults['default_publisher'] = ''   # for a "Book" that has no publisher ('' = leave it empty)
 for key, value in core.DEFAULT_PREFS.items():
     prefs.defaults[key] = value
 
@@ -52,6 +53,11 @@ class ConfigWidget(QWidget):
         self.words_column.setToolTip('Nom de recherche de la colonne personnalisée à remplir avec le nombre de mots. Vide : aucune.')
         f.addRow('Colonne du nombre de mots :', self.words_column)
 
+        self.default_publisher = QLineEdit(prefs['default_publisher'], self)
+        self.default_publisher.setPlaceholderText('vide : ne rien remplir')
+        self.default_publisher.setToolTip("Donné aux livres étiquetés « Book » qui n'ont pas d'éditeur. Un éditeur existant n'est jamais remplacé.")
+        f.addRow('Éditeur par défaut (livres) :', self.default_publisher)
+
         self.oneshot_tag = QLineEdit(prefs['oneshot_tag'], self)
         f.addRow('Étiquette des fics à un seul chapitre :', self.oneshot_tag)
         self.short_max = self.threshold(prefs['short_max'])
@@ -83,6 +89,7 @@ class ConfigWidget(QWidget):
         prefs['import_folder'] = self.folder.text().strip()
         prefs['recycle'] = self.recycle.isChecked()
         prefs['words_column'] = self.words_column.text().strip()
+        prefs['default_publisher'] = self.default_publisher.text().strip()
         prefs['oneshot_tag'] = self.oneshot_tag.text().strip() or core.DEFAULT_PREFS['oneshot_tag']
         prefs['short_max'] = self.short_max.value()
         prefs['long_max'] = max(self.long_max.value(), self.short_max.value())

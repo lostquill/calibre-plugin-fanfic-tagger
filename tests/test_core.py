@@ -145,6 +145,12 @@ class ReadEpub(unittest.TestCase):
         self.assertIsNone(info['source'])
         self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']), ('Book', '', '', '', ''))
 
+    def test_missing_publisher(self):
+        self.assertEqual(core.missing_publisher(None, 'Book', ' Some Press '), 'Some Press')
+        self.assertEqual(core.missing_publisher('Gallimard', 'Book', 'Some Press'), '')   # never replaced
+        self.assertEqual(core.missing_publisher('', 'Fanfiction', 'Some Press'), '')      # books only
+        self.assertEqual(core.missing_publisher('', 'Book', ''), '')                      # setting left empty
+
     def test_older_era_tag_is_kept(self):
         page = {'a.xhtml': ao3_preface(published='2021-03-04')}
         _, r = self.tags(page, existing={'tags': ['Old Fic']})          # older than the site's date: kept

@@ -333,6 +333,14 @@ def source_from_publisher(publisher):
     return next((s for s, patterns in FANFIC_SOURCES.items() if any(x in p for x in patterns)), None)
 
 
+def missing_publisher(publisher, book_type, default):
+    '''Publisher to give to the book, or '' to leave it alone. Only a "Book" without any
+    publisher gets the default one.'''
+    if book_type != TYPE_BOOK or (publisher or '').strip():
+        return ''
+    return (default or '').strip()
+
+
 def length_tag(words, chapters, chapters_planned, prefs):
     if chapters == 1 and chapters_planned in (None, 1):
         return prefs['oneshot_tag']

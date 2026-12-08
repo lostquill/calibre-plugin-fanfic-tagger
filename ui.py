@@ -291,8 +291,11 @@ class FanficTaggerAction(InterfaceAction):
             result = core.compute_tags(info, existing, cp)
             if not path and info is None and result['type'] == core.TYPE_FANFIC:
                 result['notes'].insert(0, 'ni EPUB ni MOBI lisible : seules les données de Calibre ont servi')
+            publisher = core.missing_publisher(mi.publisher, result['type'], prefs['default_publisher'])
+            if publisher:
+                result['notes'].append(f'éditeur ajouté : {publisher}')
             rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
-                         'tags': existing['tags'], 'result': result})
+                         'publisher': mi.publisher, 'tags': existing['tags'], 'result': result})
         progress.setValue(len(ids))
         return rows
 
@@ -306,11 +309,15 @@ class FanficTaggerAction(InterfaceAction):
             return
         db = self.gui.current_db.new_api
         col = self.words_column(db)
-        tags, words = {}, {}
+        tags, words, publishers = {}, {}, {}
         for row, chosen in d.choices():
             new_tags = core.merge_tags(row['tags'], chosen, cp)
             if new_tags != row['tags']:
                 tags[row['id']] = new_tags
+            # (decided on the type chosen in the preview, which may differ from the proposed one)
+            publisher = core.missing_publisher(row['publisher'], chosen['type'], prefs['default_publisher'])
+            if publisher:
+                publishers[row['id']] = publisher
             res = row['result']
             if col and res['words_exact'] and res['words'] != db.field_for(col, row['id']):
                 words[row['id']] = res['words']
@@ -318,9 +325,13 @@ class FanficTaggerAction(InterfaceAction):
             db.set_field('tags', tags)
         if words:
             db.set_field(col, words)
-        changed = set(tags) | set(words)
+        if publishers:
+            db.set_field('publisher', publishers)
+        changed = set(tags) | set(words) | set(publishers)
         if changed:
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(changed)
+        if publishers:
+            self.gui.tags_view.recount()
         self.gui.status_bar.show_message(f'{NAME} : {len(changed)} livre(s) mis à jour', 5000)
 
     # ------------------------------------------------------------ folder import

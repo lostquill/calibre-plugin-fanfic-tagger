@@ -20,6 +20,8 @@ Select books, click **Fanfic Tagger**, and a preview window shows the tags propo
 
 Tags are added next to the ones the book already has. The site's own tags (`Explicit`, `Mature`…) are never removed. Running the plugin again on a book only replaces its own earlier tag within a family, for example `Short Fic` by `Long Fic` once a fic has grown.
 
+A default publisher can be set for books: a book tagged `Book` that has no publisher gets it, and an existing publisher is never replaced. The setting is empty by default, which leaves publishers alone.
+
 If the library has a numeric custom column for the word count (`#words` by default), it is filled with the site's exact count.
 
 ## Where the information comes from
@@ -64,7 +66,7 @@ Alternatively, load `FanficTagger.zip` through Preferences → Plugins → Load 
 
 ## Settings
 
-Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count column, one-shot tag, length thresholds, ships.
+Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count column, default publisher, one-shot tag, length thresholds, ships.
 
 ## Development
 
