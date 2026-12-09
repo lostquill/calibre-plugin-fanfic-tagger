@@ -72,9 +72,6 @@ class ConfigWidget(QWidget):
         self.default_publisher.setToolTip("Donné aux livres étiquetés « Book » qui n'ont pas d'éditeur. Un éditeur existant n'est jamais remplacé.")
         f.addRow('Éditeur par défaut (livres) :', self.default_publisher)
 
-        self.oneshot_tag = QLineEdit(prefs['oneshot_tag'], self)
-        f.addRow('Étiquette des fics à un seul chapitre :', self.oneshot_tag)
-
         self.short_max = self.threshold(prefs['short_max'])
         f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
         self.long_max = self.threshold(prefs['long_max'])
@@ -107,7 +104,6 @@ class ConfigWidget(QWidget):
         prefs['chapters_column'] = self.chapters_column.text().strip()
         prefs['complete_column'] = self.complete_column.text().strip()
         prefs['default_publisher'] = self.default_publisher.text().strip()
-        prefs['oneshot_tag'] = self.oneshot_tag.text().strip() or core.DEFAULT_PREFS['oneshot_tag']
         prefs['short_max'] = self.short_max.value()
         prefs['long_max'] = max(self.long_max.value(), self.short_max.value())
         prefs['ships'] = self.ships.toPlainText().strip() + '\n'

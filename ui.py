@@ -131,7 +131,7 @@ class PreviewDialog(QDialog):
         ships = [label for label, _ in core.parse_ships(cp['ships'])]
         options = {
             C_TYPE: core.TYPES, C_SHIP: ships, C_RATING: core.RATINGS, C_ERA: core.ERAS,
-            C_LENGTH: [cp['oneshot_tag'], core.LENGTH_SHORT, core.LENGTH_LONG, core.LENGTH_HUGE],
+            C_LENGTH: [core.LENGTH_ONESHOT, core.LENGTH_SHORT, core.LENGTH_LONG, core.LENGTH_HUGE],
         }
 
         l = QVBoxLayout(self)

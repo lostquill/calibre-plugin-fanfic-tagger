@@ -81,7 +81,7 @@ Alternatively, load `FanficTagger.zip` through Preferences → Plugins → Load 
 
 ## Settings
 
-Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count, chapters and "complete" columns, default publisher, one-shot tag, length thresholds, ships.
+Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count, chapters and "complete" columns, default publisher, length thresholds, ships.
 
 ## Development
 

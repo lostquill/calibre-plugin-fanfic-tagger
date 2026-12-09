@@ -37,7 +37,7 @@ TYPE_FANFIC, TYPE_BOOK = 'Fanfiction', 'Book'
 TYPES = [TYPE_FANFIC, TYPE_BOOK]
 RATINGS = ['Rated E', 'Rated M', 'Rated T', 'Rated G', 'Not Rated']
 ERAS = ['Very Old Fic', 'Old Fic', 'Contemporary Fic', 'Modern Fic']
-LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE = 'Short Fic', 'Long Fic', 'Huge Fic'
+LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE = 'One Shot', 'Short Fic', 'Long Fic', 'Huge Fic'
 
 # rating as written by the site (lower case) -> tag
 SITE_RATINGS = {
@@ -55,7 +55,7 @@ FANFIC_SOURCES = {
     'other': ('livejournal', 'granger enchanted', 'harrypotterfanfiction', 'internet archive'),
 }
 
-DEFAULT_PREFS = {'ships': DEFAULT_SHIPS, 'oneshot_tag': 'One Shot', 'short_max': 50000, 'long_max': 250000}
+DEFAULT_PREFS = {'ships': DEFAULT_SHIPS, 'short_max': 50000, 'long_max': 250000}
 # the four tag families in which a new tag replaces the plugin's previous one
 FAMILIES = ('type', 'ship', 'rating', 'length', 'era')
 
@@ -395,7 +395,7 @@ def missing_publisher(publisher, book_type, default):
 
 def length_tag(words, chapters, chapters_planned, prefs):
     if chapters == 1 and chapters_planned in (None, 1):
-        return prefs['oneshot_tag']
+        return LENGTH_ONESHOT
     if not words:
         return ''
     if words <= prefs['short_max']:
@@ -471,7 +471,7 @@ def compute_tags(info, existing, prefs):
     if not r['length']:
         r['doubts'].add('length')
         r['notes'].append('nombre de mots inconnu')
-    elif not r['words_exact'] and r['length'] != prefs['oneshot_tag']:
+    elif not r['words_exact'] and r['length'] != LENGTH_ONESHOT:
         r['doubts'].add('length')
         r['notes'].append('nombre de mots estimé')
 
@@ -511,7 +511,7 @@ def merge_tags(existing, chosen, prefs):
     one; the site's own tags (Explicit, Mature...) are never removed.'''
     families = {
         'type': TYPES, 'rating': RATINGS, 'era': ERAS,
-        'length': [prefs['oneshot_tag'], LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE],
+        'length': [LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE],
     }
     to_remove = set()
     for family, labels in families.items():
