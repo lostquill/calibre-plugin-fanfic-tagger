@@ -273,6 +273,84 @@ class Chapters(unittest.TestCase):
         self.assertFalse(core.is_new(None, 3))        # unknown never erases
 
 
+class Categories(unittest.TestCase):
+
+    CATS = {
+        'Featuring': ['Hermione Granger', 'Draco Malfoy', 'Theodore Nott', 'Ron Weasley'],
+        'Caractérisation': ['BAMF Hermione Granger'], 'Relations': [], 'Trope': ['Slow Burn'], 'Smut': [],
+        'Atmosphère': ['Fluff'], 'Trigger Warnings': [], 'Setting': ['Hogwarts 8th Year'], 'POV': [],
+        'Ending': [], "Notes d'auteur": [], 'Univers': [], 'AO3': [], 'Ship': ['Dramione'], 'Audience': [],
+        'Longueur': [], 'Ancienneté': [], 'Type': [], 'Safe Space': [],
+    }
+
+    def guesser(self, rules='', cats=None):
+        return core.CategoryGuesser(cats or self.CATS, core.parse_category_rules(rules), ships=['Dramione', 'Tomione'])
+
+    def test_preface_fields(self):
+        info = core.read_markup([ao3_preface(relationships=('Hermione Granger/Draco Malfoy',))])
+        self.assertEqual(info['tag_fields']['explicit'], 'rating')
+        self.assertEqual(info['tag_fields']['hermione granger/draco malfoy'], 'relationships')
+        self.assertEqual(info['tag_fields']['slow burn'], 'additional tags')
+        self.assertEqual(info['tag_fields']['f/m'], 'categories')
+
+    def test_guesses(self):
+        g = self.guesser()
+        cases = (
+            ('Hogwarts Eighth Year', None, 'Setting'),               # variant of a ranged tag
+            ('slowburn', None, 'Trope'),
+            ('Tomione', None, 'Ship'),                                # the plugin's own tags
+            ('Rated E', None, 'Audience'),
+            ('Long Fic', None, 'Longueur'),
+            ('Blaise Zabini', 'characters', 'Featuring'),             # AO3 fields
+            ('Ginny Weasley/Blaise Zabini', 'relationships', 'Relations'),
+            ('Graphic Depictions Of Violence', 'archive warnings', 'Trigger Warnings'),
+            ('No Archive Warnings Apply', 'archive warnings', 'AO3'),
+            ('Mature', 'rating', 'AO3'),
+            ('Harry Potter - J. K. Rowling', 'fandoms', 'Univers'),
+            ('Original Female Character(s)', 'characters', 'AO3'),
+            ('Hermione G.', None, 'Featuring'),                       # names without AO3 field
+            ('ronweasley', None, 'Featuring'),
+            ('Bisexual Theodore Nott', 'additional tags', 'Caractérisation'),
+            ('Death Eater Draco Malfoy', 'additional tags', 'Caractérisation'),
+            ('BAMF!Draco Malfoy', 'additional tags', 'Caractérisation'),
+            ('Draco Malfoy Needs a Hug', 'additional tags', 'Caractérisation'),
+            ('Past Hermione Granger/Ron Weasley', 'additional tags', 'Relations'),
+            ('Draco Malfoy & Theodore Nott Friendship', 'additional tags', 'Relations'),
+            ('Self-Harm', 'additional tags', 'Trigger Warnings'),
+            ('Mentions of Suicide', 'additional tags', 'Trigger Warnings'),
+            ('No Major Character Death', 'additional tags', 'Safe Space'),   # what the fic promises not to hold
+            ('no non-con', 'additional tags', 'Safe Space'),
+            ('No cheating', 'additional tags', 'Safe Space'),
+            ('Non-Graphic Violence', 'additional tags', 'Trigger Warnings'),
+            ('No there will be violence', 'additional tags', 'Trigger Warnings'),
+            ("death (no one you'd care about)", 'additional tags', 'Trigger Warnings'),  # a warning stays a warning
+            ("it's a slow build my friends", 'additional tags', "Notes d'auteur"),
+            ('Oral Sex', 'additional tags', 'Smut'),
+            ('Criminal Analyst Hermione Granger', 'additional tags', 'Caractérisation'),
+            ('Forced Proximity', 'additional tags', 'Trope'),
+            ('Alternate Universe - Canon Divergence', 'additional tags', 'Setting'),
+            ('Theodore Nott loves Muggle Snacks', 'additional tags', 'Caractérisation'),
+            ('Happy Ending', 'additional tags', 'Ending'),
+            ('POV Draco Malfoy', 'additional tags', 'POV'),
+            ('Light Angst', 'additional tags', 'Atmosphère'),
+            ('Quidditch', 'additional tags', None),                   # nothing fits: left out
+        )
+        for tag, field, cat in cases:
+            self.assertEqual(g.guess(tag, field), cat, tag)
+
+    def test_user_rules_first_and_missing_categories(self):
+        g = self.guesser('^Quidditch$ = Atmosphère\n# a comment = Smut\n[broken = Smut')
+        self.assertEqual(g.guess('Quidditch', 'additional tags'), 'Atmosphère')
+        # a category that the library does not have is never proposed
+        g = self.guesser(cats={'Featuring': ['Hermione Granger']})
+        self.assertIsNone(g.guess('Oral Sex', 'additional tags'))
+        self.assertEqual(g.guess('Blaise Zabini', 'characters'), 'Featuring')
+
+    def test_unranged(self):
+        g = self.guesser()
+        self.assertEqual(g.unranged(['Fluff', 'fluff', 'Hermione Granger', 'Quidditch']), ['Quidditch'])
+
+
 class MergeTags(unittest.TestCase):
 
     def test_adds_next_to_site_tags(self):
@@ -295,5 +373,5 @@ class MergeTags(unittest.TestCase):
 if __name__ == '__main__':
     # (under calibre-debug the __main__ module is Calibre's, so the test classes are named here)
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (ReadEpub, ReadAo3Html, Chapters, MergeTags))
+    suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (ReadEpub, ReadAo3Html, Chapters, Categories, MergeTags))
     sys.exit(not unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful())

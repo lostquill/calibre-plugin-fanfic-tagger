@@ -16,6 +16,10 @@ prefs.defaults['words_column'] = '#words'  # custom column for the word count ('
 prefs.defaults['chapters_column'] = '#chapters'  # custom column (integer) for the published chapters
 prefs.defaults['complete_column'] = '#complete'  # custom column (yes/no): is the fic finished?
 prefs.defaults['default_publisher'] = ''   # for a "Book" that has no publisher ('' = leave it empty)
+prefs.defaults['categorize'] = True        # after tagging, propose a category for the tags that are in none
+prefs.defaults['category_rules'] = (        # the user's own rules, before the built-in ones
+    '# Une règle par ligne : motif = Catégorie. Le motif est une expression régulière, sans tenir compte des majuscules.\n'
+    '# Exemple : ^Hogwarts \\w+ Year$ = Setting\n')
 for key, value in core.DEFAULT_PREFS.items():
     prefs.defaults[key] = value
 # other programs read the column names in fanfic_tagger.json: write them there even if never changed
@@ -72,6 +76,15 @@ class ConfigWidget(QWidget):
         self.default_publisher.setToolTip("Donné aux livres étiquetés « Book » qui n'ont pas d'éditeur. Un éditeur existant n'est jamais remplacé.")
         f.addRow('Éditeur par défaut (livres) :', self.default_publisher)
 
+        self.categorize = QCheckBox('Après l\'étiquetage, proposer une catégorie aux tags qui ne sont dans aucune', self)
+        self.categorize.setChecked(prefs['categorize'])
+        f.addRow('Catégories :', self.categorize)
+        f.addRow(QLabel('Règles de rangement personnelles, appliquées avant les règles intégrées : '
+                        '<b>motif = Catégorie</b> (expression régulière). La catégorie doit exister dans Calibre.'))
+        self.category_rules = QPlainTextEdit(prefs['category_rules'], self)
+        self.category_rules.setMinimumHeight(90)
+        f.addRow(self.category_rules)
+
         self.short_max = self.threshold(prefs['short_max'])
         f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
         self.long_max = self.threshold(prefs['long_max'])
@@ -104,6 +117,8 @@ class ConfigWidget(QWidget):
         prefs['chapters_column'] = self.chapters_column.text().strip()
         prefs['complete_column'] = self.complete_column.text().strip()
         prefs['default_publisher'] = self.default_publisher.text().strip()
+        prefs['categorize'] = self.categorize.isChecked()
+        prefs['category_rules'] = self.category_rules.toPlainText().strip() + '\n'
         prefs['short_max'] = self.short_max.value()
         prefs['long_max'] = max(self.long_max.value(), self.short_max.value())
         prefs['ships'] = self.ships.toPlainText().strip() + '\n'

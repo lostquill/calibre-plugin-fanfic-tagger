@@ -12,7 +12,7 @@ class FanficTaggerPlugin(InterfaceActionBase):
                    'et époque, à partir des métadonnées de l\'EPUB.')
     supported_platforms = ['windows', 'osx', 'linux']
     author = 'lostquill (with Claude)'
-    version = (1, 2, 0)
+    version = (1, 3, 0)
     # Developed and tested with Calibre 9.19.0.
     minimum_calibre_version = (6, 0, 0)
 

@@ -116,7 +116,8 @@ def _int(s):
 
 def empty_info():
     return {'source': None, 'rating': None, 'relationships': [], 'relationships_certain': True, 'keywords': [],
-            'year': None, 'words': None, 'chapters': None, 'chapters_planned': None, 'complete': None}
+            'year': None, 'words': None, 'chapters': None, 'chapters_planned': None, 'complete': None,
+            'tag_fields': {}}
 
 
 def read_epub(path):
@@ -142,6 +143,11 @@ def _wattpad_chapters(pages, source):
         parts = [n for n in names if re.match(r'chapter\d+\.x?html$', n)]
     return len(parts) or None
 
+
+# AO3 preface labels, singular or plural, to one name per field
+PREFACE_FIELDS = {'archive warning': 'archive warnings', 'category': 'categories', 'fandom': 'fandoms',
+                  'relationship': 'relationships', 'character': 'characters', 'additional tag': 'additional tags',
+                  'collection': 'collections'}
 
 # what marks the page that describes the fic, whatever tool made the book
 FRONT_PAGE = r'Published:|Words(?: count)?:\s*\d|Chapters(?: count)?:\s*\d|created by FLAG'
@@ -173,6 +179,10 @@ def read_markup(first_pages, opf=''):
     for dt, dd in re.findall(r'(?is)<dt\b[^>]*>(.*?)</dt>\s*<dd\b[^>]*>(.*?)</dd>', preface):
         key = _text(dt).strip().rstrip(':').lower()
         values = [_text(a).strip() for a in re.findall(r'(?is)<a\b[^>]*>(.*?)</a>', dd)]
+        field = PREFACE_FIELDS.get(key, key)
+        for v in values:
+            if v:
+                info['tag_fields'][' '.join(v.split()).lower()] = field
         if key == 'rating' and values:
             info['rating'] = values[0]
         elif key.startswith('relationship'):
@@ -525,3 +535,218 @@ def merge_tags(existing, chosen, prefs):
             result.append(tag)
             present.add(tag.lower())
     return result
+
+
+# ---------------------------------------------------------------- tag categories
+# Calibre's user categories (Tag browser): the tags of the tagged books that are in none of them
+# get a proposed category. Nothing is created: a category missing from the library is never proposed.
+
+CAT_CHARACTERS, CAT_TRAITS, CAT_RELATIONS = 'Featuring', 'Caractérisation', 'Relations'
+CAT_TROPE, CAT_SMUT, CAT_MOOD, CAT_WARNINGS = 'Trope', 'Smut', 'Atmosphère', 'Trigger Warnings'
+CAT_SETTING, CAT_POV, CAT_ENDING, CAT_NOTES = 'Setting', 'POV', 'Ending', "Notes d'auteur"
+CAT_UNIVERSE, CAT_AO3, CAT_SAFE = 'Univers', 'AO3', 'Safe Space'
+CAT_SHIP, CAT_AUDIENCE, CAT_LENGTH, CAT_ERA, CAT_TYPE = 'Ship', 'Audience', 'Longueur', 'Ancienneté', 'Type'
+
+# the AO3 preface field of a tag, as read_markup gives it
+FIELD_CATEGORY = {'rating': CAT_AO3, 'categories': CAT_AO3, 'collections': CAT_AO3, 'series': CAT_AO3,
+                  'fandoms': CAT_UNIVERSE, 'relationships': CAT_RELATIONS, 'characters': CAT_CHARACTERS}
+
+_WARN = re.compile(r'(?i)\b(rape|non-?con|dub-?con|dubious consent|consent issues|underage|suicid\w*|self[- ]harm|torture\w*|'
+                   r'abuse\w*|violen\w+|gore|blood and injury|murder\w*|kidnap\w*|death|dying|drugs?|drug use|alcoholism|'
+                   r'addiction|eating disorders?|anorexia|bulimia|miscarriage|abortion|homophob\w*|racism|slavery|war crimes|'
+                   r'trauma\w*|ptsd|panic attacks?|anxiety|depression|mental health|grief|mourning|infidelity|cheating|'
+                   r'bullying|manipulation|gaslighting|stalking|captivity|imprisonment|hostage|animal cruelty|'
+                   r'child neglect|cutting|starvation|sexual assault|sexual coercion|non-consensual|mutilation|'
+                   r'cannibalism|mind control|blackmail|prostitution|stockholm syndrome)\b')
+_SMUT = re.compile(r'(?i)(\bsex\b|\bsexual|smut|kink|porn|\boral\b|blow ?jobs?|cunnilingus|fellatio|masturbat|fingering|'
+                   r'orgasm|bondage|bdsm|spanking|choking|voyeur|exhibition|dirty talk|\bpraise\b|edging|overstimulation|'
+                   r'\bcum\b|come play|frottage|rimming|\banal\b|vaginal|penetration|lingerie|nipple|breast|\bcock|\bdick|'
+                   r'threesome|foursome|sex toys|vibrator|dom/sub|dominance|submission|aftercare|virginity|first time|'
+                   r'lemon|nsfw|explicit language|hand jobs?|biting|consensual|safewords?|restraints?|sexy|horny|'
+                   r'seduction|lust\b|breathplay|knotting|face-?sitting|pegging|degradation|humiliation|pwp|breeding|'
+                   r'squirting|enthusiastic consent|explicit consent|dry humping|body worship|hair[- ]pulling|creampie|'
+                   r'face[- ]fucking|thigh riding|shibari|wax play|impact play|edgeplay|knifeplay|somnophilia|'
+                   r'dacryphilia|sexting)')
+_TROPE = re.compile(r'(?i)(lovers|pining|in love|romance|romantic|soulmates?|soul bond|marriage|married|arranged|'
+                    r'engage|wedding|relationship|dating|courting|courtship|flirt|banter|bickering|jealous|'
+                    r'slow (burn|build)|fast burn|eventual|second chances?|love triangle|proximity|bed sharing|'
+                    r'(only )?one bed|sharing a bed|fake|pretend|secret|forbidden|unrequited|first kiss|confessions?|'
+                    r'denial of feelings|kissing|cuddling|feelings|\blove\b|roommates|friends with benefits|'
+                    r'misunderstandings?|mistaken identity|age difference|time loop|one night stands?|rivalry|'
+                    r'yearning|mates|mating|omega ?verse|alpha/omega|redemption|found family|co-?workers|enemies|'
+                    r'rivals|cohabitation|miscommunication|marriage law|partners|truth or dare)')
+_MOOD = re.compile(r'(?i)^(angst|fluff|humou?r|drama|mystery|crack|tragedy|horror|thriller|suspense|'
+                   r'action/adventure|adventure|action|hurt/comfort|comfort|light angst|heavy angst|dark|'
+                   r'comedy|family|friendship|feels|whump|domestic|cozy|cute|sweet|wholesome|bittersweet|'
+                   r'psychological|emotional|introspection|character study|slice of life|melodrama|gothic|'
+                   r'dark romance|dark comedy|black comedy|satire|parody|romcom|tearjerker)\b|\b(angst|fluff|humou?r|crack)$')
+_SETTING = re.compile(r'(?i)(alternate universe|^au\b|post-war|post war|post-hogwarts|post-second wizarding war|'
+                       r'post-battle|post-canon|(eighth|8th|seventh|7th|sixth|6th|fifth|5th) year|epilogue|\bewe\b|'
+                       r'canon divergence|canon compliant|canon rewrite|time travel|marauders era|founders era|'
+                       r'hogwarts era|next generation|alternate universe - muggle|muggle (au|world|london|life)\b|'
+                       r'first wizarding war|second wizarding war|voldemort wins|no voldemort|regency|victorian|'
+                       r'royalty|college|university|battle of hogwarts|wizarding wars?\b|^book \d|horcrux hunt|'
+                       r'not canon compliant|(harry potter|hogwarts) (\d\w*|first|second|third|fourth|fifth|sixth|'
+                       r'seventh|eighth|ninth|tenth) year|voldemort wins)')
+_ENDING = re.compile(r'(?i)(happy ending|\bh\.?e\.?a\b|happily ever after|sad ending|bittersweet ending|hopeful ending|'
+                     r'open ending|ambiguous ending|tragic ending|unhappy ending|alternate ending|\w+ ending$)')
+_AO3 = re.compile(r'(?i)^(fanworks|no archive warnings apply|choose not to use archive warnings|'
+                  r'creator chose not to use archive warnings|explicit|mature|teen and up audiences|general audiences|'
+                  r'not rated|f/m|m/m|f/f|gen|multi|other|anglais|français|english|original characters?(\(s\))?|'
+                  r'original .*character\(s\)|other additional tags to be added|no beta.*|not beta read|beta read|'
+                  r'complete|completed|work in progress|wip|abandoned|fanart|podfic|translation|.* - freeform|'
+                  r'cross-?posted on .*|community: .*|do(n\'?t|n’t| not) copy to another site|embedded images|digital art)$')
+_TRAIT_WORDS = re.compile(r'(?i)bashing|\b(good|evil|bamf|soft|oblivious|clueless|protective|possessive|jealous|'
+                          r'supportive|redeemed|redemption)\b')
+_CHATTY = re.compile(r"(?i)(\b(i|i'm|i’m|im|i've|i’ve|i'll|me|my|we|we're|we’re|us|you|you're|you’re|your|ya|y'all|"
+                     r"lol|lmao|omg|tbh|idk|ngl|sorry|oops|trust me|honestly|literally|i guess|please|okay)\b|[?!]|\.\.\.|…)")
+# names that alone point at one character, when a free tag mentions them
+MAIN_FIRST_NAMES = ('Hermione', 'Draco', 'Theodore', 'Theo', 'Harry', 'Ron', 'Ginny', 'Blaise', 'Pansy', 'Luna',
+                    'Lucius', 'Narcissa', 'Severus', 'Snape', 'Neville', 'Voldemort', 'Sirius', 'Remus', 'Scorpius',
+                    'Astoria', 'Bellatrix', 'Dumbledore')
+
+
+def _norm_tag(tag):
+    '''A tag reduced to letters and digits, ordinals in figures: "Hogwarts Eighth Year" = "hogwarts 8th year".'''
+    ordinals = {'first': '1st', 'second': '2nd', 'third': '3rd', 'fourth': '4th', 'fifth': '5th', 'sixth': '6th',
+                'seventh': '7th', 'eighth': '8th', 'ninth': '9th', 'tenth': '10th'}
+    t = html.unescape(tag).lower()
+    t = re.sub(r'[a-z]+', lambda m: ordinals.get(m.group(0), m.group(0)), t)
+    return re.sub(r'[\W_]', '', t)
+
+
+def _base_name(tag):
+    '''"Ron Weasley (Harry Potter)" -> "Ron Weasley".'''
+    return re.sub(r'\s*\([^)]*\)\s*$', '', tag).strip()
+
+
+def parse_category_rules(text):
+    '''Settings text -> [(compiled pattern, category)]. One rule per line: "pattern = Category";
+    the pattern is a regular expression, case ignored. A line starting with "#" is a comment.'''
+    rules = []
+    for line in (text or '').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        pattern, _, cat = line.rpartition('=')
+        try:
+            rules.append((re.compile(pattern.strip(), re.I), cat.strip()))
+        except re.error:
+            pass
+    return rules
+
+
+def is_author_comment(tag):
+    '''A tag that talks to the reader rather than describing the fic.'''
+    words = re.findall(r"[\w'’]+", tag)
+    long_words = [w for w in words if len(w) > 3]
+    title_case = bool(long_words) and sum(w[0].isupper() for w in long_words) / len(long_words) >= 0.8
+    return (len(words) >= 3 and bool(_CHATTY.search(tag))) or (len(words) >= 8 and not title_case)
+
+
+class CategoryGuesser:
+    '''Proposes a category for the tags that are in none.
+    categories: {category: [tag, ...]} as Calibre stores them (user_categories, tags only);
+    rules: user rules (parse_category_rules); ships: ship labels of the plugin.'''
+
+    def __init__(self, categories, rules=(), ships=()):
+        self.categories = {c: set(tags) for c, tags in categories.items()}
+        self.ranged = {t.lower() for tags in self.categories.values() for t in tags}
+        self.by_norm = {}
+        for c in sorted(self.categories):
+            for t in self.categories[c]:
+                self.by_norm.setdefault(_norm_tag(t), c)
+        self.rules = list(rules)
+        self.own = {t.lower(): CAT_TYPE for t in TYPES}
+        self.own.update({t.lower(): CAT_AUDIENCE for t in RATINGS})
+        self.own.update({t.lower(): CAT_ERA for t in ERAS})
+        self.own.update({t.lower(): CAT_LENGTH for t in (LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE)})
+        self.own.update({s.lower(): CAT_SHIP for s in ships})
+        names = {_base_name(t) for t in self.categories.get(CAT_CHARACTERS, ())}
+        self.full_names = sorted((n for n in names if len(n.split()) >= 2), key=len, reverse=True)
+        self.name_keys = {n.lower() for n in names} | {n.lower() for n in MAIN_FIRST_NAMES}
+        self.name_norms = {_norm_tag(n) for n in self.full_names}
+        self.short_names = {f'{n.split()[0]} {n.split()[-1][0]}.'.lower() for n in self.full_names}
+        self.use_variants = True  # (off only to measure the rules alone)
+
+    def is_name(self, tag, characters=()):
+        '''Is this tag only a character's name? ("Ron Weasley (Harry Potter)", "ronweasley", "Hermione G.")'''
+        plain = _base_name(tag).lower()
+        return plain in self.name_keys or plain in {_base_name(c).lower() for c in characters} \
+            or _norm_tag(plain) in self.name_norms or plain in self.short_names
+
+    def _mention(self, extra_names=()):
+        names = list(self.full_names) + [n for n in extra_names if len(n.split()) >= 2] + list(MAIN_FIRST_NAMES)
+        return names
+
+    def guess(self, tag, field=None, characters=()):
+        '''Category for one tag, or None. field: the tag's AO3 preface field ('characters',
+        'relationships', 'additional tags'...); characters: the book's characters.'''
+        cat = self._guess(tag, field, characters)
+        return cat if cat in self.categories else None
+
+    def _guess(self, tag, field, characters):
+        low = tag.lower()
+        for pattern, cat in self.rules:
+            if pattern.search(tag):
+                return cat
+        if low in self.own:
+            return self.own[low]
+        variant = self.by_norm.get(_norm_tag(tag)) if self.use_variants else None
+        if variant:
+            return variant
+        # AO3's placeholders for invented characters, and notes about the work itself
+        if _AO3.match(tag):
+            return CAT_AO3
+        if field == 'archive warnings':
+            return CAT_AO3 if re.search(r'(?i)no archive warnings|choose not|creator chose', tag) else CAT_WARNINGS
+        if field in FIELD_CATEGORY:
+            return FIELD_CATEGORY[field]
+        names = self._mention([_base_name(c) for c in characters])
+        name_keys = self.name_keys | {_base_name(c).lower() for c in characters}
+        plain = _base_name(tag)
+        if field is None and self.is_name(tag, characters):
+            return CAT_CHARACTERS
+        # a qualifier before a name: "Bisexual Theodore Nott", "Death Eater Draco Malfoy", "BAMF!Draco Malfoy"
+        ends = re.match(r'^(.+?)[\s!]+(' + '|'.join(re.escape(n) for n in names) + r')$', plain, re.I)
+        if ends and '/' not in tag and '&' not in tag and not re.match(r'(?i)^(pov|past|minor|background)\b', tag) \
+                and not (_SETTING.search(ends.group(1)) and not re.search(r'(?i)time travel', ends.group(1))):
+            return CAT_TRAITS
+        if re.match(r'(?i)^(past|minor|background|implied|former|married|divorced) ', tag) and re.search(r'\w ?[/&] ?\w', tag) \
+                and not _WARN.search(tag):
+            return CAT_RELATIONS
+        if re.search(r' & .+ Friendship$', tag):
+            return CAT_RELATIONS
+        sides = re.split(r'\s*/\s*', plain)
+        if len(sides) >= 2 and all(s.lower() in name_keys or re.fullmatch(r"[A-Z][\w'.-]*( [A-Z][\w'.-]*){0,3}", s) for s in sides) \
+                and any(s.lower() in name_keys for s in sides):
+            return CAT_RELATIONS
+        if re.match(r'(?i)^pov\b', tag) or low == 'unreliable narrator':
+            return CAT_POV
+        # what the fic promises not to hold: "No cheating", "No Major Character Death", "NOT a suicide attempt"
+        if re.match(r'(?i)^(no|not|never|zero)\b', tag) and not re.search(r'(?i)there will be|^not (quite|really)\b', tag) and \
+                (_WARN.search(tag) or re.search(r'(?i)\b(mcd|non-?con|dub-?con|cheating|infidelity|underage)\b', tag)):
+            return CAT_SAFE
+        if _WARN.search(re.sub(r'(?i)death eaters?', ' ', tag)):
+            return CAT_WARNINGS
+        if is_author_comment(tag):
+            return CAT_NOTES
+        if _SMUT.search(re.sub(r'(?i)\b(bi|homo|hetero|pan|a)sexual(ity)?\b|\banaly\w*', ' ', tag)):
+            return CAT_SMUT
+        if _ENDING.search(tag):
+            return CAT_ENDING
+        if _SETTING.search(tag):
+            return CAT_SETTING
+        if '/' not in tag and re.search(r'\b(' + '|'.join(re.escape(n) for n in names) + r')\b', plain, re.I):
+            return CAT_TRAITS
+        if _TRAIT_WORDS.search(tag):
+            return CAT_TRAITS
+        if _MOOD.search(tag):
+            return CAT_MOOD
+        if _TROPE.search(tag):
+            return CAT_TROPE
+        return None
+
+    def unranged(self, tags):
+        '''The tags of this list that are in no category.'''
+        return [t for t in tags if t.lower() not in self.ranged]

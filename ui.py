@@ -2,6 +2,7 @@
 # "Fanfic Tagger" plugin: toolbar button, menu, folder import, preview window.
 # Identifiers and comments are in English; the text shown to the user is in French.
 
+import collections
 import datetime
 import os
 import shutil
@@ -21,6 +22,8 @@ from calibre_plugins.fanfic_tagger import core
 from calibre_plugins.fanfic_tagger.config import core_prefs, import_folder, prefs
 
 NAME = 'Fanfic Tagger'
+# library preference: the tags shown for the categories and left out on purpose, never proposed again
+LEFT_OUT_PREF = 'fanfic_tagger_left_out_tags'
 # preview columns
 C_CHECK, C_TITLE, C_AUTHOR, C_TYPE, C_SHIP, C_RATING, C_LENGTH, C_ERA, C_WORDS, C_CHAPTERS, C_YEAR, C_NOTES = range(12)
 FAMILY_COLUMNS = {C_TYPE: 'type', C_SHIP: 'ship', C_RATING: 'rating', C_LENGTH: 'length', C_ERA: 'era'}
@@ -212,6 +215,70 @@ class PreviewDialog(QDialog):
         return result
 
 
+class CategoriesDialog(QDialog):
+    '''Tags of the tagged books that are in no category of the Tag browser, each with a proposed
+    category. Only the checked rows are added.'''
+
+    def __init__(self, items, categories, parent=None):
+        '''items: [(tag, number of books, AO3 field or None, proposed category or None)].'''
+        QDialog.__init__(self, parent)
+        self.setWindowTitle(f'{NAME} : rangement des nouveaux tags')
+        self.items = items
+        l = QVBoxLayout(self)
+        proposed = sum(1 for item in items if item[3])
+        label = QLabel(f'{len(items)} nouveau(x) tag(s) de ces livres ne sont dans aucune catégorie du navigateur '
+                       f'd\'étiquettes. <b>{proposed}</b> ont une catégorie proposée. Les lignes cochées y seront ajoutées ; '
+                       'décochez une ligne ou choisissez une autre catégorie.<br>Avec <b>Ranger</b>, les tags non cochés '
+                       'sont retenus comme écartés et ne seront plus proposés. <b>Plus tard</b> ne change rien.', self)
+        label.setWordWrap(True)
+        l.addWidget(label)
+        t = self.table = QTableWidget(len(items), 5, self)
+        t.setHorizontalHeaderLabels(['', 'Tag', 'Livres', 'Champ AO3', 'Catégorie'])
+        t.verticalHeader().setVisible(False)
+        t.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        for i, (tag, count, field, cat) in enumerate(items):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            check.setCheckState(Qt.CheckState.Checked if cat else Qt.CheckState.Unchecked)
+            t.setItem(i, 0, check)
+            for col, text in ((1, tag), (2, str(count)), (3, field or '')):
+                item = QTableWidgetItem(text)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(text)
+                t.setItem(i, col, item)
+            cb = QComboBox(t)
+            cb.addItem('')
+            cb.addItems(categories)
+            cb.setCurrentIndex(max(0, cb.findText(cat or '')))
+            cb.wheelEvent = lambda ev: ev.ignore()
+            # choosing a category ticks the row, emptying it unticks it
+            cb.currentTextChanged.connect(lambda text, row=i: self.table.item(row, 0).setCheckState(
+                Qt.CheckState.Checked if text else Qt.CheckState.Unchecked))
+            t.setCellWidget(i, 4, cb)
+        t.resizeColumnsToContents()
+        t.setColumnWidth(1, min(430, max(240, t.columnWidth(1))))
+        t.setColumnWidth(3, min(130, t.columnWidth(3)))
+        t.setColumnWidth(4, 200)
+        t.horizontalHeader().setStretchLastSection(True)
+        l.addWidget(t)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText('Ranger')
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText('Plus tard')
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        l.addWidget(bb)
+        self.resize(1000, min(820, 170 + 34 * len(items)))
+
+    def choices(self):
+        '''{category: [tag, ...]} for the checked rows that have a category.'''
+        result = {}
+        for i, (tag, _, _, _) in enumerate(self.items):
+            cat = self.table.cellWidget(i, 4).currentText().strip()
+            if cat and self.table.item(i, 0).checkState() == Qt.CheckState.Checked:
+                result.setdefault(cat, []).append(tag)
+        return result
+
+
 class FanficTaggerAction(InterfaceAction):
     name = NAME
     action_spec = (NAME, None, 'Étiqueter les fanfictions sélectionnées : ship, rating, longueur, époque', None)
@@ -307,7 +374,8 @@ class FanficTaggerAction(InterfaceAction):
             if publisher:
                 result['notes'].append(f'éditeur ajouté : {publisher}')
             rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
-                         'publisher': mi.publisher, 'tags': existing['tags'], 'result': result})
+                         'publisher': mi.publisher, 'tags': existing['tags'], 'result': result,
+                         'tag_fields': info['tag_fields'] if info else {}})
         progress.setValue(len(ids))
         return rows
 
@@ -324,10 +392,12 @@ class FanficTaggerAction(InterfaceAction):
         columns = self.chapter_columns(db)
         tags, words, publishers = {}, {}, {}
         values = {key: {} for key in columns}
+        books = []  # (final tags, AO3 fields) of each book, for the categories
         for row, chosen in d.choices():
             new_tags = core.merge_tags(row['tags'], chosen, cp)
             if new_tags != row['tags']:
                 tags[row['id']] = new_tags
+            books.append((new_tags, row['tag_fields']))
             # (decided on the type chosen in the preview, which may differ from the proposed one)
             publisher = core.missing_publisher(row['publisher'], chosen['type'], prefs['default_publisher'])
             if publisher:
@@ -354,6 +424,69 @@ class FanficTaggerAction(InterfaceAction):
         if publishers:
             self.gui.tags_view.recount()
         self.gui.status_bar.show_message(f'{NAME} : {len(changed)} livre(s) mis à jour', 5000)
+        if prefs['categorize']:
+            try:
+                self.categorize(books)
+            except Exception:
+                error_dialog(self.gui, NAME, 'Le rangement des tags dans les catégories a échoué ; '
+                             'les étiquettes, elles, sont enregistrées.', det_msg=traceback.format_exc(), show=True)
+
+    # ------------------------------------------------------------ tag categories
+
+    def categorize(self, books):
+        '''Proposes a category of the Tag browser for the tags of these books that are in none.
+        books: [(tags, AO3 fields {tag in lower case: field})].'''
+        legacy = self.gui.current_db
+        db = legacy.new_api
+        stored = db.pref('user_categories', {}) or {}
+        categories = {c: [item[0] for item in items if item[1] == 'tags'] for c, items in stored.items()}
+        if not categories:
+            return
+        ships = [label for label, _ in core.parse_ships(core_prefs()['ships'])]
+        guesser = core.CategoryGuesser(categories, core.parse_category_rules(prefs['category_rules']), ships)
+        left_out = {t.lower() for t in db.pref(LEFT_OUT_PREF, []) or []}
+        counts, fields, characters = collections.Counter(), {}, {}
+        for book_tags, tag_fields in books:
+            book_characters = [t for t in book_tags if tag_fields.get(t.lower()) == 'characters']
+            for tag in guesser.unranged(book_tags):
+                if tag.lower() in left_out:
+                    continue
+                counts[tag] += 1
+                fields.setdefault(tag, tag_fields.get(tag.lower()))
+                characters.setdefault(tag, book_characters)
+        if not counts:
+            return
+        items = [(t, counts[t], fields[t], guesser.guess(t, fields[t], characters[t])) for t in counts]
+        # the proposed ones first, grouped by category, then the others; the most frequent first
+        items.sort(key=lambda x: (x[3] is None, x[3] or '', -x[1], x[0].lower()))
+        d = CategoriesDialog(items, sorted(categories, key=str.lower), self.gui)
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = d.choices()
+        # what was shown and not ranged is left out on purpose: not proposed again
+        ranged_now = {t.lower() for tags in chosen.values() for t in tags}
+        newly_left_out = [t for t, _, _, _ in items if t.lower() not in ranged_now]
+        if newly_left_out:
+            db.set_pref(LEFT_OUT_PREF, sorted(set(db.pref(LEFT_OUT_PREF, []) or []) | set(newly_left_out), key=str.lower))
+        if not chosen:
+            return
+        stored = db.pref('user_categories', {}) or {}
+        added = 0
+        for cat, cat_tags in chosen.items():
+            present = {item[0] for item in stored.get(cat, [])}
+            for tag in cat_tags:
+                if tag not in present:
+                    stored.setdefault(cat, []).append([tag, 'tags', 0])
+                    added += 1
+        # (as Calibre does it: the categories must be removed before the preference is set)
+        legacy.field_metadata.remove_user_categories()
+        db.set_pref('user_categories', stored)
+        db.refresh_search_locations()
+        self.gui.tags_view.recount()
+        signal = getattr(self.gui, 'user_categories_edited', None)
+        if signal is not None:
+            signal.emit()
+        self.gui.status_bar.show_message(f'{NAME} : {added} tag(s) rangé(s) dans les catégories', 5000)
 
     # ------------------------------------------------------------ folder import
 
