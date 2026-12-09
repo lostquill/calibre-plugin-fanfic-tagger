@@ -13,9 +13,15 @@ prefs = JSONConfig('plugins/fanfic_tagger')
 prefs.defaults['import_folder'] = ''       # empty = "epub" folder next to the library
 prefs.defaults['recycle'] = True           # after import, send the added EPUBs to the recycle bin
 prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
+prefs.defaults['chapters_column'] = '#chapters'  # custom column (integer) for the published chapters
+prefs.defaults['complete_column'] = '#complete'  # custom column (yes/no): is the fic finished?
 prefs.defaults['default_publisher'] = ''   # for a "Book" that has no publisher ('' = leave it empty)
 for key, value in core.DEFAULT_PREFS.items():
     prefs.defaults[key] = value
+# other programs read the column names in fanfic_tagger.json: write them there even if never changed
+for key in ('words_column', 'chapters_column', 'complete_column'):
+    if key not in prefs:
+        prefs[key] = prefs.defaults[key]
 
 
 def core_prefs():
@@ -53,6 +59,14 @@ class ConfigWidget(QWidget):
         self.words_column.setToolTip('Nom de recherche de la colonne personnalisée à remplir avec le nombre de mots. Vide : aucune.')
         f.addRow('Colonne du nombre de mots :', self.words_column)
 
+        self.chapters_column = QLineEdit(prefs['chapters_column'], self)
+        self.chapters_column.setToolTip('Colonne personnalisée (nombre entier) des chapitres publiés. Vide : aucune.')
+        f.addRow('Colonne du nombre de chapitres :', self.chapters_column)
+
+        self.complete_column = QLineEdit(prefs['complete_column'], self)
+        self.complete_column.setToolTip('Colonne personnalisée (oui/non) : la fic est-elle terminée ? Vide : aucune.')
+        f.addRow('Colonne « fic terminée » :', self.complete_column)
+
         self.default_publisher = QLineEdit(prefs['default_publisher'], self)
         self.default_publisher.setPlaceholderText('vide : ne rien remplir')
         self.default_publisher.setToolTip("Donné aux livres étiquetés « Book » qui n'ont pas d'éditeur. Un éditeur existant n'est jamais remplacé.")
@@ -60,6 +74,7 @@ class ConfigWidget(QWidget):
 
         self.oneshot_tag = QLineEdit(prefs['oneshot_tag'], self)
         f.addRow('Étiquette des fics à un seul chapitre :', self.oneshot_tag)
+
         self.short_max = self.threshold(prefs['short_max'])
         f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
         self.long_max = self.threshold(prefs['long_max'])
@@ -89,6 +104,8 @@ class ConfigWidget(QWidget):
         prefs['import_folder'] = self.folder.text().strip()
         prefs['recycle'] = self.recycle.isChecked()
         prefs['words_column'] = self.words_column.text().strip()
+        prefs['chapters_column'] = self.chapters_column.text().strip()
+        prefs['complete_column'] = self.complete_column.text().strip()
         prefs['default_publisher'] = self.default_publisher.text().strip()
         prefs['oneshot_tag'] = self.oneshot_tag.text().strip() or core.DEFAULT_PREFS['oneshot_tag']
         prefs['short_max'] = self.short_max.value()

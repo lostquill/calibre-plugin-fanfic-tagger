@@ -2,7 +2,7 @@
 
 A Calibre plugin that automatically tags fanfiction (AO3, FanFiction.net, Wattpad) with ship, rating, length and era, based on the EPUB's metadata. It can also import a folder of freshly downloaded EPUBs and tag them in the same go.
 
-Version 1.1.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
+Version 1.2.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
 
 This is a personal tool, shared as is: the tags and thresholds are the ones I use in my own library. Feel free to use or adapt it, but expect no support.
 
@@ -22,7 +22,19 @@ Tags are added next to the ones the book already has. The site's own tags (`Expl
 
 A default publisher can be set for books: a book tagged `Book` that has no publisher gets it, and an existing publisher is never replaced. The setting is empty by default, which leaves publishers alone.
 
-If the library has a numeric custom column for the word count (`#words` by default), it is filled with the site's exact count.
+## Custom columns
+
+Three optional custom columns are filled at the same time as the tags, and shown in the preview first. Each is named in the settings; a column that does not exist, or has another type, is simply left out.
+
+| Setting (in `fanfic_tagger.json`) | Default | Calibre type | Content |
+|---|---|---|---|
+| `words_column` | `#words` | Integers or floating point numbers | Exact word count, as given by the book's front page. An estimated count is never written. |
+| `chapters_column` | `#chapters` | Integers | Number of published chapters |
+| `complete_column` | `#complete` | Yes/No | Yes: the fic is finished. No: in progress (AO3 `3/10` or `3/?`, FanFiction.net "ongoing", FanFicFare "In-Progress") |
+
+A column is written only when the book gives the value, and only if it differs from what the column holds. An empty column means "unknown": a column is never emptied and never set to 0. To create the columns: Preferences → Add your own columns, then restart Calibre.
+
+There is no column for the planned number of chapters: AO3 alone gives it, and `#complete` answers the question it was for.
 
 ## Where the information comes from
 
@@ -31,8 +43,11 @@ Nothing is fetched from the internet: everything is read from the EPUB, complete
 | Source | Rating | Ship | Words and chapters | Year |
 |---|---|---|---|---|
 | AO3 download | Preface | Preface (relationships) | Preface (stats) | Preface (published) |
-| FanFiction.net via FicHub | Introduction page | The two listed characters, to be checked | Introduction page | Introduction page |
-| Wattpad | `Mature` flag → `Rated M`, otherwise `Rated G` | Story tags, if one is a ship name | Counted from the text (approximate) | File date, or Calibre's |
+| FanFiction.net via FicHub | Introduction page | The two listed characters, to be checked | Introduction page (no `Chapters` line: one chapter) | Introduction page |
+| Wattpad | `Mature` flag → `Rated M`, otherwise `Rated G` | Story tags, if one is a ship name | Words counted from the text (approximate); chapters: one per part file | File date, or Calibre's |
+| FanFicFare, FF2EBOOK, FLAG and other converters | Title page, when given | — | Title page (`Words:`, `Chapters:`, `Content: Chapter 1 to N of N chapters`, `Words count:`, `Chapters count:`; FLAG: its numbered table of contents) | Title page |
+
+A hand-typed `Word Count:` (LiveJournal, some archives) is usually rounded, so it is not read.
 
 When something is missing, the cell is left empty and outlined, to be filled by hand.
 
@@ -66,7 +81,7 @@ Alternatively, load `FanficTagger.zip` through Preferences → Plugins → Load 
 
 ## Settings
 
-Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count column, default publisher, one-shot tag, length thresholds, ships.
+Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count, chapters and "complete" columns, default publisher, one-shot tag, length thresholds, ships.
 
 ## Development
 

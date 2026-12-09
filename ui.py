@@ -22,7 +22,7 @@ from calibre_plugins.fanfic_tagger.config import core_prefs, import_folder, pref
 
 NAME = 'Fanfic Tagger'
 # preview columns
-C_CHECK, C_TITLE, C_AUTHOR, C_TYPE, C_SHIP, C_RATING, C_LENGTH, C_ERA, C_WORDS, C_YEAR, C_NOTES = range(11)
+C_CHECK, C_TITLE, C_AUTHOR, C_TYPE, C_SHIP, C_RATING, C_LENGTH, C_ERA, C_WORDS, C_CHAPTERS, C_YEAR, C_NOTES = range(12)
 FAMILY_COLUMNS = {C_TYPE: 'type', C_SHIP: 'ship', C_RATING: 'rating', C_LENGTH: 'length', C_ERA: 'era'}
 TO_CHECK = QColor('#e0a030')
 HTML_EXTENSIONS = ('.html', '.htm')
@@ -144,8 +144,8 @@ class PreviewDialog(QDialog):
         label.setWordWrap(True)
         l.addWidget(label)
 
-        t = self.table = QTableWidget(len(rows), 11, self)
-        t.setHorizontalHeaderLabels(['', 'Titre', 'Auteur', 'Type', 'Ship', 'Rating', 'Longueur', 'Époque', 'Mots', 'Publié', 'Remarques'])
+        t = self.table = QTableWidget(len(rows), 12, self)
+        t.setHorizontalHeaderLabels(['', 'Titre', 'Auteur', 'Type', 'Ship', 'Rating', 'Longueur', 'Époque', 'Mots', 'Chapitres', 'Publié', 'Remarques'])
         t.verticalHeader().setVisible(False)
         t.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         for i, row in enumerate(rows):
@@ -155,7 +155,10 @@ class PreviewDialog(QDialog):
             check.setCheckState(Qt.CheckState.Checked)
             t.setItem(i, C_CHECK, check)
             words = '' if not res['words'] else f"{res['words']:,}".replace(',', ' ') + ('' if res['words_exact'] else ' (≈)')
-            for col, text in ((C_TITLE, row['title']), (C_AUTHOR, row['authors']), (C_WORDS, words),
+            chapters = str(res['chapters'] or '')
+            if res['complete'] is not None:
+                chapters = ', '.join(x for x in (chapters, 'terminée' if res['complete'] else 'en cours') if x)
+            for col, text in ((C_TITLE, row['title']), (C_AUTHOR, row['authors']), (C_WORDS, words), (C_CHAPTERS, chapters),
                               (C_YEAR, str(res['year'] or '')), (C_NOTES, ' ; '.join(res['notes']))):
                 item = QTableWidgetItem(text)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled)
@@ -198,7 +201,7 @@ class PreviewDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         l.addWidget(bb)
-        self.resize(1250, min(820, 190 + 34 * len(rows)))
+        self.resize(1350, min(820, 190 + 34 * len(rows)))
 
     def choices(self):
         '''[(row, {'type': ..., 'ship': ..., ...})] for the checked rows.'''
@@ -244,11 +247,34 @@ class FanficTaggerAction(InterfaceAction):
             return error_dialog(self.gui, NAME, 'Aucun livre sélectionné.', show=True)
         self.tag_books(ids)
 
-    def words_column(self, db):
-        col = prefs['words_column']
-        if col and col in db.field_metadata.all_field_keys() and db.field_metadata[col]['datatype'] in ('int', 'float'):
+    def column(self, db, setting, datatypes):
+        '''The custom column named in the settings, if it exists and has a suitable type.'''
+        col = prefs[setting]
+        if col and col in db.field_metadata.all_field_keys() and db.field_metadata[col]['datatype'] in datatypes:
             return col
         return None
+
+    def words_column(self, db):
+        return self.column(db, 'words_column', ('int', 'float'))
+
+    def chapter_columns(self, db):
+        '''{'chapters': column or None, 'complete': column or None}'''
+        return {'chapters': self.column(db, 'chapters_column', ('int',)),
+                'complete': self.column(db, 'complete_column', ('bool',))}
+
+    def read_book(self, db, book_id):
+        '''(path of the EPUB or None, what the book's file says about the fic or None).'''
+        path = next((db.format_abspath(book_id, f) for f in ('EPUB', 'ORIGINAL_EPUB') if db.has_format(book_id, f)), None)
+        try:
+            if path:
+                return path, core.read_epub(path)
+            # no EPUB: the front page is read from the MOBI, without converting it
+            mobi = next((db.format_abspath(book_id, f) for f in MOBI_FORMATS if db.has_format(book_id, f)), None)
+            if mobi:
+                return None, mobi_info(mobi)
+        except Exception:
+            traceback.print_exc()
+        return path, None
 
     def analyse(self, ids):
         db = self.gui.current_db.new_api
@@ -265,21 +291,7 @@ class FanficTaggerAction(InterfaceAction):
             if progress.wasCanceled():
                 return None
             mi = db.get_metadata(book_id)
-            path = next((db.format_abspath(book_id, f) for f in ('EPUB', 'ORIGINAL_EPUB') if db.has_format(book_id, f)), None)
-            info = None
-            if path:
-                try:
-                    info = core.read_epub(path)
-                except Exception:
-                    traceback.print_exc()
-            else:
-                # no EPUB: the front page is read from the MOBI, without converting it
-                mobi = next((db.format_abspath(book_id, f) for f in MOBI_FORMATS if db.has_format(book_id, f)), None)
-                if mobi:
-                    try:
-                        info = mobi_info(mobi)
-                    except Exception:
-                        traceback.print_exc()
+            path, info = self.read_book(db, book_id)
             year = getattr(mi.pubdate, 'year', 0) or 0
             existing = {'publisher': mi.publisher, 'tags': list(mi.tags or ()), 'year': year if year > 1000 else None,
                         'words': db.field_for(col, book_id) if col else None}
@@ -309,7 +321,9 @@ class FanficTaggerAction(InterfaceAction):
             return
         db = self.gui.current_db.new_api
         col = self.words_column(db)
+        columns = self.chapter_columns(db)
         tags, words, publishers = {}, {}, {}
+        values = {key: {} for key in columns}
         for row, chosen in d.choices():
             new_tags = core.merge_tags(row['tags'], chosen, cp)
             if new_tags != row['tags']:
@@ -319,8 +333,11 @@ class FanficTaggerAction(InterfaceAction):
             if publisher:
                 publishers[row['id']] = publisher
             res = row['result']
-            if col and res['words_exact'] and res['words'] != db.field_for(col, row['id']):
+            if col and res['words_exact'] and core.is_new(res['words'], db.field_for(col, row['id'])):
                 words[row['id']] = res['words']
+            for key, column in columns.items():
+                if column and core.is_new(res[key], db.field_for(column, row['id'])):
+                    values[key][row['id']] = res[key]
         if tags:
             db.set_field('tags', tags)
         if words:
@@ -328,6 +345,10 @@ class FanficTaggerAction(InterfaceAction):
         if publishers:
             db.set_field('publisher', publishers)
         changed = set(tags) | set(words) | set(publishers)
+        for key, column in columns.items():
+            if values[key]:
+                db.set_field(column, values[key])
+                changed |= set(values[key])
         if changed:
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(changed)
         if publishers:

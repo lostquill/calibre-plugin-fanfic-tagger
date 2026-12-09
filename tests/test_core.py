@@ -205,6 +205,74 @@ class ReadAo3Html(unittest.TestCase):
         self.assertIsNone(core.read_ao3_html(self.write('<html><body><p>Just a page.</p></body></html>')))
 
 
+def page(body):
+    return f'<html><body>{body}</body></html>'
+
+
+class Chapters(unittest.TestCase):
+
+    def read(self, *pages, opf_extra=''):
+        return core.read_markup(list(pages), opf_extra)
+
+    def counts(self, *pages):
+        info = self.read(*pages)
+        return info['words'], info['chapters'], info['complete']
+
+    def test_ao3(self):
+        for chapters, expected in (('30/30', (30, True)), ('3/10', (3, False)), ('3/?', (3, False)), ('1/1', (1, True))):
+            info = self.read(ao3_preface(chapters=chapters))
+            self.assertEqual((info['chapters'], info['complete']), expected, chapters)
+
+    def test_tags_inside_the_words(self):
+        # "bionic reading" books: the labels are cut by tags
+        markup = page('<p><b>Sta</b>tus: <b>comp</b>lete</p><p><b>Publi</b>shed: <b>20</b>15-02-28</p>'
+                      '<p><b>Wor</b>ds: <b>250</b>257</p><p><b>Chap</b>ters: <b>6</b>6</p>')
+        self.assertEqual(self.counts(markup), (250257, 66, True))
+
+    def test_fichub_single_chapter(self):
+        markup = page('<p>Status: ongoing</p><p>Published: 2016-03-27</p><p>Words: 5049</p>'
+                      '<p>Exported with the assistance of <a href="https://fichub.net">FicHub.net</a></p>')
+        self.assertEqual(self.counts(markup), (5049, 1, False))
+
+    def test_fanficfare_and_other_title_pages(self):
+        self.assertEqual(self.counts(page('Cover'), page('<p>Status: In-Progress</p><p>Chapters: 15</p><p>Words: 45,810</p>')),
+                         (45810, 15, False))
+        self.assertEqual(self.counts(page('<p>Words: 89123</p><p>Status: Complete</p>'
+                                          '<p>Content: Chapter 1 to 46 of 46 chapters</p>')), (89123, 46, True))
+        self.assertEqual(self.counts(page('<p>Status: Completed</p><p>Words count: 97,186</p><p>Chapters count: 8</p>')),
+                         (97186, 8, True))
+        # a hand-typed "Word Count" is rounded: not taken as the exact count
+        self.assertEqual(self.counts(page('<p>Chapters: 9</p><p>Word Count: 104,000</p>')), (None, 9, None))
+
+    def test_flag_table_of_contents(self):
+        toc = ''.join(f'<p><a href="#c{i}">{t}</a></p>' for i, t in
+                      enumerate(('Summary', '1. Part One', '2. Part Two', '3. Part Three')))
+        self.assertEqual(self.counts(page('<p>This book was automatically created by FLAG</p>' + toc)), (None, 3, None))
+
+    def test_wattpad_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            blank = page('<p>text</p>')
+            for names, extra in ((('title.xhtml', 'chapter0.xhtml', 'chapter1.xhtml'), '<dc:publisher>Wattpad</dc:publisher>'),
+                                 (('nav.xhtml', '0_1359611057.xhtml', '1_1359621448.xhtml'), '')):
+                info = core.read_epub(make_epub(tmp, {n: blank for n in names}, extra))
+                self.assertEqual((info['chapters'], info['complete']), (2, None), names)
+            # the same file names elsewhere say nothing
+            info = core.read_epub(make_epub(tmp, {'chapter0.xhtml': blank}))
+            self.assertIsNone(info['chapters'])
+
+    def test_unknown(self):
+        self.assertEqual(self.counts(page('<p>Title: One Last Kiss</p><p>Word Count: 4904</p>')), (None, None, None))
+
+    def test_result_and_write_decision(self):
+        r = core.compute_tags(self.read(ao3_preface(chapters='3/?')), {}, PREFS)
+        self.assertEqual((r['chapters'], r['complete']), (3, False))
+        self.assertTrue(core.is_new(3, None))
+        self.assertTrue(core.is_new(False, None))     # "not finished" is a value
+        self.assertTrue(core.is_new(4, 3))
+        self.assertFalse(core.is_new(3, 3))
+        self.assertFalse(core.is_new(None, 3))        # unknown never erases
+
+
 class MergeTags(unittest.TestCase):
 
     def test_adds_next_to_site_tags(self):
@@ -227,5 +295,5 @@ class MergeTags(unittest.TestCase):
 if __name__ == '__main__':
     # (under calibre-debug the __main__ module is Calibre's, so the test classes are named here)
     loader = unittest.TestLoader()
-    suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (ReadEpub, ReadAo3Html, MergeTags))
+    suite = unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (ReadEpub, ReadAo3Html, Chapters, MergeTags))
     sys.exit(not unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful())

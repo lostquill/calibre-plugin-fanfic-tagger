@@ -116,17 +116,35 @@ def _int(s):
 
 def empty_info():
     return {'source': None, 'rating': None, 'relationships': [], 'relationships_certain': True, 'keywords': [],
-            'year': None, 'words': None, 'chapters': None, 'chapters_planned': None}
+            'year': None, 'words': None, 'chapters': None, 'chapters_planned': None, 'complete': None}
 
 
 def read_epub(path):
     '''What the EPUB says about the fic. Unknown values are None (or an empty list).
     source: 'ao3', 'ffn', 'wattpad' or None; rating: as written by the site;
-    relationships: list of 'Character/Character'; year: year of first publication.'''
+    relationships: list of 'Character/Character'; year: year of first publication;
+    chapters: published chapters; complete: True, False, or None when the book does not say.'''
     with zipfile.ZipFile(path) as z:
         opf_name, opf = _opf(z)
-        first_pages = [_read(z, p) for p in _pages(z, opf_name, opf)[:5]]
-    return read_markup(first_pages, opf)
+        pages = _pages(z, opf_name, opf)
+        first_pages = [_read(z, p) for p in pages[:5]]
+    info = read_markup(first_pages, opf)
+    if info['chapters'] is None:
+        info['chapters'] = _wattpad_chapters(pages, info['source'])
+    return info
+
+
+def _wattpad_chapters(pages, source):
+    '''Wattpad downloads state no count, but hold exactly one file per part of the story.'''
+    names = [posixpath.basename(p) for p in pages]
+    parts = [n for n in names if re.match(r'\d+_\d{6,}\.x?html$', n)]
+    if not parts and source == 'wattpad':
+        parts = [n for n in names if re.match(r'chapter\d+\.x?html$', n)]
+    return len(parts) or None
+
+
+# what marks the page that describes the fic, whatever tool made the book
+FRONT_PAGE = r'Published:|Words(?: count)?:\s*\d|Chapters(?: count)?:\s*\d|created by FLAG'
 
 
 def read_markup(first_pages, opf=''):
@@ -136,8 +154,13 @@ def read_markup(first_pages, opf=''):
     opf_lower = opf.lower()
 
     # --- the front page: the first of the first pages that carries the statistics
-    preface = next((h for h in first_pages if re.search(r'<dl\b[^>]*class="tags"', h) or re.search(r'Published:', h)), '')
-    text = _text(preface)
+    # (searched in the plain text: some books have tags inside the words, "<b>Publi</b>shed:")
+    preface, text = '', ''
+    for h in first_pages:
+        t = _text(h)
+        if re.search(r'<dl\b[^>]*class="tags"', h) or re.search(FRONT_PAGE, t):
+            preface, text = h, t
+            break
 
     if 'archiveofourown.org/works' in preface or '>archive of our own<' in opf_lower:
         info['source'] = 'ao3'
@@ -155,17 +178,15 @@ def read_markup(first_pages, opf=''):
         elif key.startswith('relationship'):
             info['relationships'] = [v for v in values if v]
 
-    # --- statistics (AO3 "Stats", FicHub introduction page, Wattpad title page)
+    # --- statistics (AO3 "Stats", FicHub introduction page, FanFicFare title page, FF2EBOOK)
     m = re.search(r'Published:\s*(\d{4})', text)
     if m:
         info['year'] = int(m.group(1))
-    m = re.search(r'Words:\s*(\d[\d,.]*)', text)
+    # ("Word Count:", typed by hand and often rounded, is deliberately not read)
+    m = re.search(r'Words(?: count)?:\s*(\d[\d,.]*)', text)
     if m:
         info['words'] = _int(m.group(1))
-    m = re.search(r'Chapters:\s*(\d+)(?:\s*/\s*(\d+|\?))?', text)
-    if m:
-        info['chapters'] = int(m.group(1))
-        info['chapters_planned'] = int(m.group(2)) if (m.group(2) or '').isdigit() else None
+    _read_chapters(info, preface, text, first_pages)
 
     # --- fanfiction.net: "Rated: Fiction T - ... - Characters: Hermione G., Draco M. - ..."
     if info['rating'] is None:
@@ -198,6 +219,37 @@ def read_markup(first_pages, opf=''):
         if m:
             info['year'] = int(m.group(1))
     return info
+
+
+def _read_chapters(info, preface, text, first_pages):
+    '''Fills info's 'chapters', 'chapters_planned' and 'complete'.'''
+    status = re.search(r'(?i)Status:\s*(complete|ongoing|in[ -]?progress|incomplete|abandoned|(?:on )?hiatus)', text)
+    if status:
+        info['complete'] = status.group(1).lower() == 'complete'  # also matches "Completed"
+    m = re.search(r'Chapters(?: count)?:\s*(\d+)(?:\s*/\s*(\d+|\?))?', text)
+    if m:
+        info['chapters'] = int(m.group(1)) or None
+        planned = m.group(2)
+        info['chapters_planned'] = int(planned) if (planned or '').isdigit() else None
+        if planned and info['chapters']:
+            # AO3's "published / planned" says more than any status line
+            info['complete'] = planned != '?' and info['chapters'] >= int(planned)
+        return
+    # "Content: Chapter 1 to 46 of 46 chapters"
+    m = re.search(r'Content:\s*Chapters? \d+ to \d+ of (\d+) chapters', text)
+    if m:
+        info['chapters'] = int(m.group(1)) or None
+    # FicHub leaves the "Chapters:" line out of single-chapter stories
+    elif 'fichub.net' in preface and info['words']:
+        info['chapters'] = 1
+    # FLAG: no count, but a numbered table of contents ("1. Part One", "2. Part Two"...)
+    elif 'created by FLAG' in text:
+        count = 0
+        for page in first_pages:
+            for link in re.findall(r'(?is)<a\b[^>]*>(.*?)</a>', page):
+                if re.match(r'\s*%d\.\s' % (count + 1), _text(link)):
+                    count += 1
+        info['chapters'] = count or None
 
 
 def read_ao3_html(path):
@@ -366,7 +418,7 @@ def compute_tags(info, existing, prefs):
     info = info or empty_info()
     tags = list(existing.get('tags') or [])
     tags_lower = {t.lower() for t in tags}
-    r = {'doubts': set(), 'notes': [], 'candidates': [], 'words_exact': False}
+    r = {'doubts': set(), 'notes': [], 'candidates': [], 'words_exact': False, 'chapters': None, 'complete': None}
 
     source = info['source'] or source_from_publisher(existing.get('publisher'))
     r['source'] = source
@@ -407,6 +459,8 @@ def compute_tags(info, existing, prefs):
         r['doubts'].add('rating')
         r['notes'].append('rating inconnu')
 
+    r['chapters'], r['complete'] = info['chapters'], info['complete']
+
     # length
     words = info['words']
     r['words_exact'] = bool(words)
@@ -440,6 +494,14 @@ def compute_tags(info, existing, prefs):
         r['doubts'].add('era')
         r['notes'].append('année de publication inconnue')
     return r
+
+
+# ---------------------------------------------------------------- custom columns
+
+def is_new(value, current):
+    '''Is this value to be written in a column? Never an unknown one (an empty column means
+    "unknown"), and not one that is already there.'''
+    return value is not None and value != current
 
 
 def merge_tags(existing, chosen, prefs):
