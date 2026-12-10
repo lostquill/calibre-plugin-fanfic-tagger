@@ -403,6 +403,13 @@ class LibraryPass(unittest.TestCase):
         self.assertEqual(r.normalize('Astoria Greengrass/Draco Malfoy - Relationship (past)')[0], 'Astoria Greengrass/Draco Malfoy (past)')
         self.assertEqual(r.normalize('Secret Relationships - Relationship')[0], 'Secret Relationships')
 
+    def test_decisive_roles(self):
+        for tag, role in (('Character Study', core.CAT_FORMAT), ('Slice of Life', core.CAT_FORMAT), ('Introspection', core.CAT_FORMAT),
+                          ('Extended Epilogue', core.CAT_FORMAT), ('Yes It\'s First Person', core.CAT_POV),
+                          ('Touch of Unreliable Narrator', core.CAT_POV), ('Tumblr Prompt', core.CAT_CREDITS),
+                          ('Not Epilogue Compliant', None), ('Epilogue Babies', None), ('Study of Ancient Runes', None)):
+            self.assertEqual(core.decisive_role(tag), role, tag)
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}

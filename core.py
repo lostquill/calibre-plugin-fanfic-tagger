@@ -669,7 +669,16 @@ _FORMAT = re.compile(r'(?i)(epistolary|\bletters?\b|texting|text ?fic|\bsms\b|ch
                      r'audio ?fic|podfic|illustrat|embedded (art|images)|\bfan ?art\b|\bart by\b|with artwork|nsfw.?ish art|'
                      r'nsfw art|art inside|translation|перевод|traduction|flashbacks?|non-linear|drabble|ficlet|outtakes?|'
                      r'deleted scenes?|choose your own adventure|\bdiary\b|journal entries|e-?mails?|newspaper|'
-                     r'multiple formats|story within a story|framing device|second person|first person|present tense)')
+                     r'multiple formats|story within a story|framing device|present tense)')
+# what the text is rather than what it tells: a character study, an essay, a slice of life, poetry...
+_NATURE = re.compile(r'(?i)(character (study|studies|piece|exploration)|character[- ]driven|introspect|'
+                     r'self[- ]reflection|stream of consciousness|(inner|internal|interior) monologue|\bessays?\b|^meta$|'
+                     r'\bpoetry\b|prose poem|^poems?$|\bvignettes?\b|slice of life|^plotless$|no plot just vibes|'
+                     r'^experimental (style|structure|format|writing)$|one ?shot collection|^missing scenes?$|^time ?stamps?$|'
+                     r'^epilogue$|extended epilogue|optional epilogue|epilogue added|short epilogue|non-linear narrative)')
+# the narrative voice: who tells the story and how (the POV category)
+_NARRATION = re.compile(r'(?i)(unreliable narrat|\b(first|second|third)[- ]person\b|\bpov (first|second|third)\b|'
+                        r'omniscient narrat|multiple narrators?)')
 # how the fic came to be: fests, challenges, exchanges, prompts, gifts, art and beta credits, permissions
 _CREDITS = re.compile(r'(?i)((?<!mani)(?<!in)fest\b|\bchallenges?\b|(?<!power )(?<!home )(?<!book )(?<!student )'
                       r'\bexchange( \d{4})?$|\bprompts?\b|\bprompted\b|^art by\b|\bcover (art )?by\b|^betaed$|'
@@ -703,7 +712,7 @@ _THEMES = re.compile(r'(?i)(healing|recovery|memory loss|amnesia|\bmemor(y|ies)\
                      r'revenge|vengeance|survival|prejudice|bigotry|classism|social class|divorce|insecurity|self[- ]esteem|'
                      r'body image|ambition|freedom|justice|religion|faith|mortality|addiction recovery|education|'
                      r'coming of age|growing up|found family|chosen family|adoption|nightmares|dreams|moral ambiguity|'
-                     r'morally (grey|gray|ambiguous))')
+                     r'morally (grey|gray|ambiguous)|\bphilosoph(y|ies|ical)\b|^meditation$)')
 _ENDING = re.compile(r'(?i)(happy ending|\bh\.?e\.?a\b|happily ever after|sad ending|bittersweet ending|hopeful ending|'
                      r'open ending|ambiguous ending|tragic ending|unhappy ending|alternate ending|\w+ ending$)')
 _AO3 = re.compile(r'(?i)^(fanworks|no archive warnings apply|choose not to use archive warnings|'
@@ -779,6 +788,18 @@ def is_author_comment(tag):
     return (len(words) >= 3 and bool(_CHATTY.search(tag))) or (len(words) >= 8 and not title_case)
 
 
+def decisive_role(tag):
+    '''The role a tag belongs to by its words alone, whatever category it was filed in before: how
+    the fic came to be (credits), the narrative voice (POV), what the text is (format).'''
+    if _CREDITS.search(tag):
+        return CAT_CREDITS
+    if _NARRATION.search(tag):
+        return CAT_POV
+    if _NATURE.search(tag):
+        return CAT_FORMAT
+    return None
+
+
 class CategoryGuesser:
     '''Proposes a category for the tags that are in none.
     categories: {category: [tag, ...]} as Calibre stores them (user_categories, tags only);
@@ -842,8 +863,9 @@ class CategoryGuesser:
         # an author's note, whatever field it was written in (before the fields and the variants)
         if is_author_note(tag):
             return CAT_NOTES
-        if _CREDITS.search(tag):
-            return CAT_CREDITS
+        decisive = decisive_role(tag)
+        if decisive:
+            return decisive
         variant = self.by_norm.get(_norm_tag(tag)) if self.use_variants else None
         if variant and variant != getattr(self, '_exclude', None):
             return variant

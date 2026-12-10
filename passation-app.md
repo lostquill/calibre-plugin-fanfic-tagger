@@ -37,15 +37,15 @@ Le plugin remplace seulement ce qui dit la même chose autrement. Les règles se
 | Catégorie | Clé | État | Contenu |
 |---|---|---|---|
 | ***Trope*** | `trope` | existante | tropes de romance et d'intrigue (*Enemies to Lovers*, *Forced Proximity*, *Slow Burn*…) — 684 tags |
-| ***Thèmes*** | `themes` | créée | ce dont parle l'histoire, hors tropes, avertissements et ambiance (*Healing*, *Memory Loss*, *Pregnancy*, *Therapy*, *Politics*…) — 202 |
+| ***Thèmes*** | `themes` | créée | ce dont parle l'histoire, hors tropes, avertissements et ambiance (*Healing*, *Memory Loss*, *Pregnancy*, *Therapy*, *Politics*, *Philosophy*, *Meditation*…) — 202 |
 | ***Spice*** | `spice` | renommée (ex-*Smut*) | scènes de sexe, kinks — 827 |
-| ***Atmosphère*** | `mood` | existante | ton et ambiance (*Heavy Angst*, *Fluff and Crack*, *Mild Hurt/Comfort*…) — 235 |
+| ***Atmosphère*** | `mood` | existante | ton et ambiance (*Heavy Angst*, *Fluff and Crack*, *Mild Hurt/Comfort*…) ; *Character Study*, *Slice of Life*, *Introspection* en sortent pour *Format* — 235 |
 | ***Setting*** | `setting` | existante | cadre : AU, époque de l'histoire (*Post-War*, *Eighth Year*), **lieux** (*Hogwarts*, *Malfoy Manor*, *Ministry of Magic*, *St Mungo's Hospital*, *Gringotts*, *Room of Requirement*…), saisons et fêtes (*Christmas*, *Yule Ball*, *Summer*) — 356 |
 | ***Lore*** | `magic` | créée (sous le nom *Magie*, renommée *Lore*) | le monde magique : sorts, potions, objets, créatures, institutions et société (*Dark Magic*, *Occlumency*, *Wizengamot*, *Pureblood Politics*, *Quidditch*, *Horcruxes*…) ; ses lieux vont dans *Setting* — 383 |
 | ***Références*** | `references` | créée | œuvres, mythologies, musiques, artistes, autres fandoms cités ou qui ont inspiré la fic (*Greek Mythology*, *Inspired by Taylor Swift*, *Beauty and the Beast Elements*…) — 149 |
 | ***Ending*** | `ending` | existante | la fin (*HEA*, *Ambiguous/Open Ending*, *Non-HEA*…) — 65 |
-| ***POV*** | `pov` | existante | point de vue (*POV Hermione Granger*, *Dual POV*…) — 43 |
-| ***Format*** | `format` | créée | la forme du texte lui-même (*Letters*, *Texting*, *Songfic*, *Podfic*, *Embedded Art*, *Translation*, *Flashbacks*…) — 32 |
+| ***POV*** | `pov` | existante | **la voix narrative** : qui raconte et comment (*POV Hermione Granger*, *Dual POV*, *POV First Person*, *POV Third Person* ← *Third Person* / *Third Person POV*, *Unreliable Narrator*, *Yes It's First Person*, *Touch of Unreliable Narrator*) — 43 |
+| ***Format*** | `format` | créée | la forme et la nature du texte lui-même, sa structure (*Letters*, *Texting*, *Songfic*, *Podfic*, *Embedded Art*, *Translation*, *Flashbacks*, *Present Tense*, *Non-Linear Narrative*), et ce qu'il est plutôt que ce qu'il raconte (*Character Study*, *Slice of Life*, *Introspection*, *Stream of Consciousness*, *Poetry*, *No Plot Just Vibes*, *Missing Scenes*, *One Shot Collection*, *Extended Epilogue*…) — 32 |
 | ***Fests & crédits*** | `credits` | créée | comment la fic est née : fests, challenges, échanges, prompts, cadeaux, crédits d'art et de bêta, permissions (*HP TrulyMadlyDeeply Fest 2024*, *Marriage Law Challenge*, *Tumblr Prompt*, *Happy Birthday Cortney*, *Art by Elivrayn*, *Betaed*, *Podfic Welcome*…)  — 47 tags, dont une vingtaine sortis de *Lore*, *Spice*, *TW*, *Setting*, *Notes d'auteur* où leurs mots les avaient envoyés. L'app peut la tenir à l'écart des filtres de lecture. |
 | ***Caractérisation*** | `traits` | existante | qualificatif + personnage (*Auror Hermione Granger*, *Soft Draco Malfoy*, *OOC Draco Malfoy*) — 2 533 |
 | ***Featuring*** | `characters` | existante | personnages présents — 476 |

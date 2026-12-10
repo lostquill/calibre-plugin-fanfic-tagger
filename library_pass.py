@@ -192,16 +192,21 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=()):
                 if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
                     cats.setdefault(target, []).append(tag)
                 moves.append((tag, cat, target))
-    # how the fic came to be (a fest, a prompt, an artist's credit), whatever category it was filed in by its words
-    credits = names[core.CAT_CREDITS]
-    for cat in [c for c in cats if c != credits]:
+    # a tag whose words decide its role, whatever category it was filed in: how the fic came to be
+    # (a fest, a prompt, an artist's credit), the narrative voice, what the text is (a character study)
+    notes = names[core.CAT_NOTES]
+    for cat in list(cats):
         for tag in list(cats[cat]):
-            if guess(tag, exclude=cat) == credits:
-                cats[cat] = [t for t in cats[cat] if t != tag]
-                if tag.lower() not in {t.lower() for t in cats.get(credits, [])}:
-                    cats.setdefault(credits, []).append(tag)
-                moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
-                moves.append((tag, '' if tag.lower() not in ranged else cat, credits))
+            role = core.decisive_role(tag)
+            target = names.get(role) if role else None
+            # (an author's note that only mentions a narrator stays a note; a fest does not)
+            if not target or target == cat or (cat == notes and role != core.CAT_CREDITS):
+                continue
+            cats[cat] = [t for t in cats[cat] if t != tag]
+            if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
+                cats.setdefault(target, []).append(tag)
+            moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
+            moves.append((tag, '' if tag.lower() not in ranged else cat, target))
     # a place of the wizarding world is a setting ("Ministry of Magic", "St Mungo's Hospital")
     lore, setting = names[core.CAT_MAGIC], names[core.CAT_SETTING]
     for tag in list(cats.get(lore, [])):
