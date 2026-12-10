@@ -326,7 +326,8 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
     noted = {t.lower() for t, _ in notes + notes_doubtful}
     cats, proposed = file_unranged(cats, [t for t in all_tags if t.lower() not in noted], rules, names, guess, refused)
     moves = chained(moves + proposed)
-    counts['proposed'] = len(proposed)
+    # (the tags that had no category; the others are moves)
+    counts['proposed'] = sum(1 for _, source, _ in moves if not source)
     counts['books'] = len(result)
     counts['replaced'] = sum(len(b['changes']) for b in result)
     created = [c for c in cats if c not in categories]

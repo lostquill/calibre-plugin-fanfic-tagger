@@ -678,7 +678,7 @@ _NATURE = re.compile(r'(?i)(character (study|studies|piece|exploration)|characte
                      r'^epilogue$|extended epilogue|optional epilogue|epilogue added|short epilogue|non-linear narrative)')
 # the narrative voice: who tells the story and how (the POV category)
 _NARRATION = re.compile(r'(?i)(unreliable narrat|\b(first|second|third)[- ]person\b|\bpov (first|second|third)\b|'
-                        r'omniscient narrat|multiple narrators?)')
+                        r'omniscient narrat|multiple narrators?|\bpov\b(?! characters?\b))')
 # how the fic came to be: fests, challenges, exchanges, prompts, gifts, art and beta credits, permissions
 _CREDITS = re.compile(r'(?i)((?<!mani)(?<!in)fest\b|\bchallenges?\b|(?<!power )(?<!home )(?<!book )(?<!student )'
                       r'\bexchange( \d{4})?$|\bprompts?\b|\bprompted\b|^art by\b|\bcover (art )?by\b|^betaed$|'

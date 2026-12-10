@@ -410,6 +410,16 @@ class LibraryPass(unittest.TestCase):
                           ('Not Epilogue Compliant', None), ('Epilogue Babies', None), ('Study of Ancient Runes', None)):
             self.assertEqual(core.decisive_role(tag), role, tag)
 
+    def test_pov(self):
+        r = rules.TagRules(rules.DEFAULT_ALIASES + rules.FIRST_NAMES, CHARACTERS + ['Theodore Nott'])
+        for tag in ('Draco POV', "Draco's POV", 'Draco Malfoy POV', 'Draco Malfoy Perspective', 'POV Draco'):
+            self.assertEqual(r.normalize(tag)[0], 'POV Draco Malfoy', tag)
+        self.assertEqual(r.normalize("Theo's POV")[0], 'POV Theodore Nott')
+        for tag in ('Eventual Draco POV', 'POV Multiple', 'POV Third Person', 'Split POV'):
+            self.assertEqual(r.normalize(tag)[0], tag, tag)          # no name: as it is
+        self.assertEqual(core.decisive_role('Eventual Multiple POV'), core.CAT_POV)
+        self.assertIsNone(core.decisive_role('Sexual Assault of a POV Character'))
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}

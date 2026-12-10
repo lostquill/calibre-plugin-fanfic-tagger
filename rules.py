@@ -166,14 +166,18 @@ DEFAULT_ACRONYMS = 'OOC, BAMF, DILF, MILF, BD, AU, OC, OFC, OMC, PTSD, HEA, POV,
 # kinds of change, as counted in the report
 KIND_ALIAS, KIND_MENTION, KIND_PAST, KIND_PRECISION, KIND_QUALIFIER, KIND_ORDER, KIND_TYPE, KIND_RELATION = (
     'alias', 'mention', 'past', 'precision', 'qualifier', 'order', 'type', 'relation')
-KIND_FREEFORM, KIND_CASE = 'freeform', 'case'
+KIND_FREEFORM, KIND_CASE, KIND_POV = 'freeform', 'case', 'pov'
 # AO3's mark of a tag that is not one of its own: it adds nothing to what the tag says
 FREEFORM = ' - freeform'
 KIND_LABELS = {KIND_ALIAS: 'variante remplacée (table d\'alias)', KIND_MENTION: 'mention normalisée',
                KIND_PAST: 'relation passée normalisée', KIND_PRECISION: 'précision de fandom ou de site retirée',
                KIND_QUALIFIER: 'nom complété après un qualificatif', KIND_ORDER: 'ordre des noms d\'une relation',
                KIND_TYPE: 'tag du plugin renommé (type, longueur)', KIND_RELATION: 'noms d\'une relation par la table d\'alias',
-               KIND_FREEFORM: 'suffixe « - Freeform » retiré', KIND_CASE: 'majuscule à chaque mot'}
+               KIND_FREEFORM: 'suffixe « - Freeform » retiré', KIND_CASE: 'majuscule à chaque mot',
+               KIND_POV: 'point de vue écrit « POV Nom complet »'}
+# the point of view of a character, however written: "Draco POV", "Theo's POV", "Draco Malfoy Perspective", "POV Draco"
+_POV_AFTER = re.compile(r"(?i)^(.+?)\s+(?:pov|perspective)$")
+_POV_BEFORE = re.compile(r'(?i)^pov\s+(.+)$')
 
 _MENTION_SUFFIX = re.compile(r'(?i)^(.*?)[\s\-–:,]*\(?\s*mention(?:ed|s)?\s*\.?\s*\)?\.?$')
 _MENTION_PREFIX = re.compile(r'(?i)^(?:mentioned|mentions?(?:\s+of)?)\s*[:\-–]?\s+(.+)$')
@@ -559,6 +563,10 @@ class TagRules:
         if past:
             past = self._cased(self._spelled(past, tag))
             return past, (KIND_PAST if past != tag else None)
+        pov = self._pov(t)
+        if pov:
+            pov = self._spelled(pov, tag)
+            return pov, (KIND_POV if pov != _clean(tag) else None)
         qualified = self._qualifier(t)
         if qualified and qualified != t:
             t, kind = qualified, kind or KIND_QUALIFIER
@@ -576,6 +584,20 @@ class TagRules:
         if cased != t:
             t, kind = cased, kind or KIND_CASE
         return t, (kind if t != tag else None)
+
+    def _pov(self, tag):
+        '''"POV <full name>" for the point of view of a known character, or None ("Eventual Draco POV",
+        "POV Multiple" are no name and stay as they are).'''
+        m = _POV_AFTER.match(tag) or _POV_BEFORE.match(tag)
+        if not m:
+            return None
+        name = m.group(1).strip()
+        candidates = [name] + [name[:-len(s)] for s in ("'s", '’s', 's') if name.lower().endswith(s) and len(name) > len(s) + 1]
+        for candidate in candidates:
+            full = self.character(candidate)
+            if full and full != full.lower() and not self._lone_first_name(full):
+                return f'POV {full}'
+        return None
 
     def _cased(self, tag):
         if not self.title_case:
