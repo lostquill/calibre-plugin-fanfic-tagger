@@ -82,7 +82,9 @@ KEEP = '(garder tel quel)'
 SIMILAR_HELP = ('Tags qui ressemblent à un tag déjà dans la bibliothèque : le même écrit autrement, une des formes '
                 'd\'un tag d\'AO3, ou une faute de frappe. Par défaut le tag est gardé tel quel ; choisissez un tag dans '
                 '« Proche de » pour le fusionner dedans. Une fusion s\'ajoute à la table des variantes (la même variante '
-                'sera réécrite d\'elle-même la prochaine fois) ; un tag gardé ne sera plus proposé.')
+                'sera réécrite d\'elle-même la prochaine fois) ; un tag gardé ne sera plus proposé. Les fusions '
+                'issues de la relecture de la bibliothèque sont déjà choisies : remettez « (garder tel quel) » sur '
+                'celles qui ne disent pas la même chose.')
 
 
 class SimilarTable(QTableWidget):
@@ -95,7 +97,7 @@ class SimilarTable(QTableWidget):
         self.setHorizontalHeaderLabels(['Tag', 'Livres', 'Proche de', 'Pourquoi'])
         self.verticalHeader().setVisible(False)
         self.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        for i, (tag, count, close) in enumerate(items):
+        for i, (tag, count, close, *chosen) in enumerate(items):
             self.setItem(i, 0, text_item(tag))
             self.setItem(i, 1, text_item(str(count)))
             cb = QComboBox(self)
@@ -103,6 +105,8 @@ class SimilarTable(QTableWidget):
             for other, n, _ in close:
                 cb.addItem(f'{other} ({n} livre{"s" if n > 1 else ""})', other)
             cb.wheelEvent = lambda ev: ev.ignore()
+            if chosen and chosen[0]:
+                cb.setCurrentIndex(1)       # a merge decided ahead: undone by choosing to keep the tag
             self.setCellWidget(i, 2, cb)
             self.setItem(i, 3, text_item(close[0][2]))
             cb.currentIndexChanged.connect(
@@ -115,7 +119,8 @@ class SimilarTable(QTableWidget):
     def choices(self):
         '''({tag: close tag it is merged into}, [tags kept as they are]).'''
         merges, kept = {}, []
-        for i, (tag, _, _) in enumerate(self.items):
+        for i, item in enumerate(self.items):
+            tag = item[0]
             target = self.cellWidget(i, 2).currentData()
             if target:
                 merges[tag] = target

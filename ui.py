@@ -288,7 +288,7 @@ class FanficTaggerAction(InterfaceAction):
         refused = db.pref(PASS_REFUSED_PREF, []) or []
         similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
         plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
-                                 refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'])
+                                 refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'])
         if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
                 and not plan['similar']:
             # (the icons and the names are still made right: a pass may have stopped before them)
@@ -311,7 +311,18 @@ class FanficTaggerAction(InterfaceAction):
         if renames or skipped:
             plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
                                      guess=guess, kept_notes=kept, refused=refused,
-                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'])
+                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'])
+        # a category decided ahead (tag_roles) and changed in the preview: the new choice lasts
+        roles, by_name = dict(prefs['tag_roles']), {v: k for k, v in names.items()}
+        for t, c in targets.items():
+            key = next((k for k in roles if k.lower() == t.lower()), None)
+            if key is not None:
+                if c in by_name:
+                    roles[key] = by_name[c]
+                else:
+                    roles.pop(key)
+        if roles != prefs['tag_roles']:
+            prefs['tag_roles'] = roles
         # a tag in no category sent to none in the preview: left there on purpose, not proposed again
         unranged = {t for t, source, _ in plan['moves'] if not source}
         no_place = [renames.get(t, t) for t, c in targets.items() if not c and t in unranged]

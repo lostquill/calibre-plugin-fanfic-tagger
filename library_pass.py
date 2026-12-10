@@ -287,7 +287,7 @@ def chained(moves):
 
 
 def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(), guess=None, kept_notes=(),
-         refused=(), similar_kept=(), assigned=None):
+         refused=(), similar_kept=(), assigned=None, merges_ahead=None):
     '''What the pass would do. books: [{'id', 'title', 'authors', 'tags', 'words', 'chapters'}] (every
     book of the library); categories: {name: [tags]}; names: {role: wanted name}; applied: {role:
     name in Calibre}; counted: {book id: (words, language, by default)} for the books without words.
@@ -358,6 +358,16 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
     # the rare tags close to a more used one (a typo, another spelling, come with a book added outside the plugin)
     rare = {t: n for t, n in usage.items() if n <= SIMILAR_RARE}
     similar = similar_tags(usage, rules, rare, similar_kept, more_used=True)
+    # merges decided ahead ({variant: tag to keep}, from a review of the whole library): offered with the
+    # merge already chosen (a fourth element True), to be undone one by one in the preview
+    kept_low = {t.lower() for t in list(similar_kept) + list(SIMILAR_KEPT_DEFAULT)}
+    present = {t.lower(): t for t in usage}
+    listed = {s[0].lower() for s in similar}
+    for variant, keep in sorted((merges_ahead or {}).items(), key=lambda x: x[1].lower()):
+        v, k = present.get(variant.lower()), present.get(keep.lower())
+        if v and k and v != k and v.lower() not in kept_low and v.lower() not in listed:
+            similar.append((v, usage[v], [(k, usage[k], 'même sens (relecture de la bibliothèque)')], True))
+            listed.add(v.lower())
     return {'books': result, 'renames': renames, 'categories': cats, 'categories_before': categories,
             'created': created, 'moves': moves, 'counts': counts, 'names': names, 'author_notes': notes,
             'author_notes_doubtful': notes_doubtful, 'similar': similar}

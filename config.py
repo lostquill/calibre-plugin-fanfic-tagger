@@ -27,6 +27,8 @@ prefs.defaults['categorize'] = True        # after tagging, propose a category f
 prefs.defaults['tag_roles'] = {}
 # tags taken off every book by the library pass (an obsolete marker)
 prefs.defaults['removed_tags'] = []
+# merges decided ahead, offered already chosen in the library pass's preview: {variant: tag to keep}
+prefs.defaults['proposed_merges'] = {}
 prefs.defaults['category_rules'] = (        # the user's own rules, before the built-in ones
     '# Une règle par ligne : motif = Catégorie. Le motif est une expression régulière, sans tenir compte des majuscules.\n'
     '# Exemple : ^Hogwarts \\w+ Year$ = Setting\n')
