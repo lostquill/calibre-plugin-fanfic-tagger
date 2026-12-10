@@ -866,6 +866,9 @@ class CategoryGuesser:
         decisive = decisive_role(tag)
         if decisive:
             return decisive
+        # a sentence about a character that does not speak to the reader
+        if self.tag_rules and self.tag_rules.character_sentence(tag):
+            return CAT_TRAITS
         variant = self.by_norm.get(_norm_tag(tag)) if self.use_variants else None
         if variant and variant != getattr(self, '_exclude', None):
             return variant

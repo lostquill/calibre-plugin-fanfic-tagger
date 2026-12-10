@@ -175,6 +175,19 @@ KIND_LABELS = {KIND_ALIAS: 'variante remplacée (table d\'alias)', KIND_MENTION:
                KIND_TYPE: 'tag du plugin renommé (type, longueur)', KIND_RELATION: 'noms d\'une relation par la table d\'alias',
                KIND_FREEFORM: 'suffixe « - Freeform » retiré', KIND_CASE: 'majuscule à chaque mot',
                KIND_POV: 'point de vue écrit « POV Nom complet »'}
+# what makes a sentence about a character an author's note: the author or the reader in it, the story
+# itself, a promise, a wink ("Theo Will Not Die I Promise", "Ron Is Dead to Us", "Arse in This Story")
+_READER_ADDRESS = re.compile(
+    r"(?i)(\b(i|i'm|i’m|i've|i’ve|i'll|i’ll|i'd|me|my|mine|we|we're|we’re|us|our|you|you're|you’re|you've|your|yours|"
+    r"y'all|sweetie|babe|author|honestly|lol|lmao|jk|idk|ok|okay)\b|promise|sorry|don't tell|don’t tell|"
+    r"\bin this (fic|story|one|au|universe)\b|\bthis (fic|story)\b|\bhere\b|if you squint|prepare yourself|been warned|"
+    r"trust me|trust the|spoiler|\bchapters?\b|\btags?\b|thank the gods|epilogue|come together|in passing|not a thing|"
+    r"\bcanon\b|\?|!)")
+# the words that make "<name> <two words>" a sentence rather than a longer name ("Crookshanks Is King")
+_SENTENCE_VERBS = {'is', 'are', 'was', 'were', 'has', 'have', 'had', 'can', 'will', 'would', 'could', 'does', 'did',
+                   'gets', 'knows', 'thinks', 'wants', 'needs', 'likes', 'loves', 'hates', 'takes', 'makes', 'falls',
+                   'tries', 'learns', 'rides', 'buys', 'slaps', 'lives', 'dies', 'wins', 'cries', 'cooks', 'bakes', 'reads',
+                   'swears', 'flirts', 'pines', 'sulks', 'fights', 'helps', 'judges', 'meddles', 'ships'}
 # the point of view of a character, however written: "Draco POV", "Theo's POV", "Draco Malfoy Perspective", "POV Draco"
 _POV_AFTER = re.compile(r"(?i)^(.+?)\s+(?:pov|perspective)$")
 _POV_BEFORE = re.compile(r'(?i)^pov\s+(.+)$')
@@ -625,6 +638,25 @@ class TagRules:
                 seen.add(new.lower())
                 result.append(new)
         return result, changes
+
+    def character_sentence(self, tag):
+        '''A sentence whose subject is a known character and that does not speak to the reader: a
+        characterization ("Pansy Shows up Late in the Game but with Purpose"), not an author's note
+        ("Theo Will Not Die I Promise"). Its first words name the character ("Draco", "Draco Malfoy",
+        "Narcissa's").'''
+        t = _clean(tag)
+        words = re.sub(r"[’']s\b", '', t.lower()).split()
+        if len(words) < 3 or '/' in t or _READER_ADDRESS.search(t):
+            return False
+        for n in (3, 2, 1):
+            subject = ' '.join(words[:n])
+            if subject.split()[0] in _GENERIC_SIDES:
+                return False
+            if subject in self.known or (n == 1 and subject in self.first_names):
+                # a sentence, not another name ("Andromeda Black Malfoy"): a verb, or more than a surname
+                rest = words[n:]
+                return len(rest) >= 3 or any(w in _SENTENCE_VERBS or w.endswith("n't") for w in rest)
+        return False
 
     def role(self, tag):
         '''Category role a tag belongs to whatever its source: 'mentioned', 'past' (a romance that is

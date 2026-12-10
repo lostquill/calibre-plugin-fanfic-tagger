@@ -420,6 +420,17 @@ class LibraryPass(unittest.TestCase):
         self.assertEqual(core.decisive_role('Eventual Multiple POV'), core.CAT_POV)
         self.assertIsNone(core.decisive_role('Sexual Assault of a POV Character'))
 
+    def test_character_sentence(self):
+        r = rules.TagRules(rules.DEFAULT_ALIASES + rules.FIRST_NAMES, CHARACTERS + ['Pansy Parkinson', 'Theodore Nott',
+                                                                             'Andromeda Black Tonks', 'Everyone Else'])
+        for tag in ('Pansy Shows up Late in the Game but with Purpose', "Hermione Isn't Exactly Sure What to Make of Him",
+                    'Theo Is a Dramatic Pain in the Ass', "Draco's Veela Is a Bit of a Perv"):
+            self.assertTrue(r.character_sentence(tag), tag)
+        for tag in ('Theo Will Not Die I Promise', 'Ron Is Dead to Us', 'Hermione Is a Mess but Trust the Author',
+                    'Andromeda Black Malfoy', 'Everyone Else Can See It Except for Them',
+                    'Hermione Granger/Cormac McLaggen Kind of in the Beginning'):
+            self.assertFalse(r.character_sentence(tag), tag)
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}

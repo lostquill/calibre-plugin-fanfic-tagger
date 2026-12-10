@@ -207,6 +207,15 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=()):
                 cats.setdefault(target, []).append(tag)
             moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
             moves.append((tag, '' if tag.lower() not in ranged else cat, target))
+    # a sentence about a character filed with the authors' notes, that does not speak to the reader: a characterization
+    traits = names[core.CAT_TRAITS]
+    for tag in list(cats.get(notes, [])):
+        if rules.character_sentence(tag):
+            cats[notes] = [t for t in cats[notes] if t != tag]
+            if tag.lower() not in {t.lower() for t in cats.get(traits, [])}:
+                cats.setdefault(traits, []).append(tag)
+            moves = [m for m in moves if not (m[0] == tag and m[2] == notes)]
+            moves.append((tag, notes if tag.lower() in ranged else '', traits))
     # a place of the wizarding world is a setting ("Ministry of Magic", "St Mungo's Hospital")
     lore, setting = names[core.CAT_MAGIC], names[core.CAT_SETTING]
     for tag in list(cats.get(lore, [])):
