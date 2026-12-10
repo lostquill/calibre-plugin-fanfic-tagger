@@ -13,21 +13,26 @@ import traceback
 
 from calibre.gui2 import choose_dir, choose_files, error_dialog, info_dialog, question_dialog
 from calibre.gui2.actions import InterfaceAction
-from qt.core import (
-    QApplication, QBrush, QColor, QComboBox, QDialog, QDialogButtonBox, QLabel, QMenu, QProgressDialog, Qt,
-    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
+from qt.core import QApplication, QDialog, QMenu, QProgressDialog, Qt, QTimer, QToolButton, pyqtSignal
+
+from calibre_plugins.fanfic_tagger import core, library_pass, wordcount
+from calibre_plugins.fanfic_tagger.config import category_names, core_prefs, import_folder, prefs
+from calibre_plugins.fanfic_tagger.dialogs import (
+    NAME, CategoriesDialog, JournalDialog, LibraryPassDialog, PreviewDialog, summary,
+)
+from calibre_plugins.fanfic_tagger.library import (
+    LibraryRules, backup, journal, read_journal, set_missing_icons, write_categories,
 )
 
-from calibre_plugins.fanfic_tagger import core
-from calibre_plugins.fanfic_tagger.config import core_prefs, import_folder, prefs
-
-NAME = 'Fanfic Tagger'
 # library preference: the tags shown for the categories and left out on purpose, never proposed again
 LEFT_OUT_PREF = 'fanfic_tagger_left_out_tags'
-# preview columns
-C_CHECK, C_TITLE, C_AUTHOR, C_TYPE, C_SHIP, C_RATING, C_LENGTH, C_ERA, C_WORDS, C_CHAPTERS, C_YEAR, C_NOTES = range(12)
-FAMILY_COLUMNS = {C_TYPE: 'type', C_SHIP: 'ship', C_RATING: 'rating', C_LENGTH: 'length', C_ERA: 'era'}
-TO_CHECK = QColor('#e0a030')
+# library preference: the tags that look like authors' notes, left where they are on purpose
+NOTES_KEPT_PREF = 'fanfic_tagger_notes_kept'
+# library preference: the tags left in no category on purpose in a library pass, never proposed again
+PASS_REFUSED_PREF = 'fanfic_tagger_pass_refused'
+# tags kept as they are though close to another one (a "Proche de" left on "garder"): not offered again
+SIMILAR_KEPT_PREF = 'fanfic_tagger_similar_kept'
+
 HTML_EXTENSIONS = ('.html', '.htm')
 # what counts as a chapter heading in an AO3 HTML download (also used for the table of contents)
 AO3_CHAPTERS = "//h:h2[@class='toc-heading' or @class='heading']"
@@ -123,168 +128,14 @@ def convert_html(path, mi, progress):
     return dest
 
 
-class PreviewDialog(QDialog):
-    '''Proposed tags, one row per book. Each tag can be corrected in its drop-down list; the
-    orange cells are the ones the plugin could not determine with certainty.'''
-
-    def __init__(self, rows, cp, parent=None):
-        QDialog.__init__(self, parent)
-        self.setWindowTitle(f'{NAME} : étiquettes proposées')
-        self.rows = rows
-        ships = [label for label, _ in core.parse_ships(cp['ships'])]
-        options = {
-            C_TYPE: core.TYPES, C_SHIP: ships, C_RATING: core.RATINGS, C_ERA: core.ERAS,
-            C_LENGTH: [core.LENGTH_ONESHOT, core.LENGTH_SHORT, core.LENGTH_LONG, core.LENGTH_HUGE],
-        }
-
-        l = QVBoxLayout(self)
-        n_doubts = sum(1 for row in rows if row['result']['doubts'])
-        msg = f'{len(rows)} livre(s).'
-        if n_doubts:
-            msg += f' <b>{n_doubts} à vérifier</b> : les cases orange sont incertaines ou vides.'
-        msg += ' Les étiquettes sont ajoutées à celles du livre ; décochez une ligne pour ne pas y toucher.'
-        label = QLabel(msg, self)
-        label.setWordWrap(True)
-        l.addWidget(label)
-
-        t = self.table = QTableWidget(len(rows), 12, self)
-        t.setHorizontalHeaderLabels(['', 'Titre', 'Auteur', 'Type', 'Ship', 'Rating', 'Longueur', 'Époque', 'Mots', 'Chapitres', 'Publié', 'Remarques'])
-        t.verticalHeader().setVisible(False)
-        t.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        for i, row in enumerate(rows):
-            res = row['result']
-            check = QTableWidgetItem()
-            check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-            check.setCheckState(Qt.CheckState.Checked)
-            t.setItem(i, C_CHECK, check)
-            words = '' if not res['words'] else f"{res['words']:,}".replace(',', ' ') + ('' if res['words_exact'] else ' (≈)')
-            chapters = str(res['chapters'] or '')
-            if res['complete'] is not None:
-                chapters = ', '.join(x for x in (chapters, 'terminée' if res['complete'] else 'en cours') if x)
-            for col, text in ((C_TITLE, row['title']), (C_AUTHOR, row['authors']), (C_WORDS, words), (C_CHAPTERS, chapters),
-                              (C_YEAR, str(res['year'] or '')), (C_NOTES, ' ; '.join(res['notes']))):
-                item = QTableWidgetItem(text)
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                item.setToolTip(text)
-                t.setItem(i, col, item)
-            relationships = res.get('relationships')
-            if relationships:
-                t.item(i, C_NOTES).setToolTip('Relations de la fic :\n' + '\n'.join(relationships))
-            for col, family in FAMILY_COLUMNS.items():
-                cb = QComboBox(t)
-                cb.addItem('')
-                cb.addItems(options[col])
-                value = res[family]
-                if col == C_SHIP:
-                    cb.setEditable(True)  # a ship missing from the list can be typed in
-                    # (an editable list is drawn as a text field: give it the colour of the other lists)
-                    cb.lineEdit().setStyleSheet('QLineEdit { background: palette(button); color: palette(button-text); }')
-                    if relationships:
-                        cb.setToolTip('Relations de la fic :\n' + '\n'.join(relationships))
-                if value and cb.findText(value) < 0:
-                    cb.addItem(value)
-                cb.setCurrentIndex(max(0, cb.findText(value)))
-                if family in res['doubts']:
-                    cb.setStyleSheet(f'QComboBox {{ border: 2px solid {TO_CHECK.name()}; background: palette(button); }}')
-                # the wheel must not change a tag while scrolling through the table
-                cb.wheelEvent = lambda ev: ev.ignore()
-                t.setCellWidget(i, col, cb)
-            if res['doubts']:
-                t.item(i, C_NOTES).setForeground(QBrush(TO_CHECK))
-        t.resizeColumnsToContents()
-        t.setColumnWidth(C_TITLE, min(320, max(160, t.columnWidth(C_TITLE))))
-        t.setColumnWidth(C_AUTHOR, min(160, t.columnWidth(C_AUTHOR)))
-        t.setColumnWidth(C_SHIP, max(130, t.columnWidth(C_SHIP)))
-        t.horizontalHeader().setStretchLastSection(True)
-        l.addWidget(t)
-
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText('Appliquer')
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText('Annuler')
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        l.addWidget(bb)
-        self.resize(1350, min(820, 190 + 34 * len(rows)))
-
-    def choices(self):
-        '''[(row, {'type': ..., 'ship': ..., ...})] for the checked rows.'''
-        result = []
-        for i, row in enumerate(self.rows):
-            if self.table.item(i, C_CHECK).checkState() == Qt.CheckState.Checked:
-                result.append((row, {f: self.table.cellWidget(i, col).currentText().strip() for col, f in FAMILY_COLUMNS.items()}))
-        return result
-
-
-class CategoriesDialog(QDialog):
-    '''Tags of the tagged books that are in no category of the Tag browser, each with a proposed
-    category. Only the checked rows are added.'''
-
-    def __init__(self, items, categories, parent=None):
-        '''items: [(tag, number of books, AO3 field or None, proposed category or None)].'''
-        QDialog.__init__(self, parent)
-        self.setWindowTitle(f'{NAME} : rangement des nouveaux tags')
-        self.items = items
-        l = QVBoxLayout(self)
-        proposed = sum(1 for item in items if item[3])
-        label = QLabel(f'{len(items)} nouveau(x) tag(s) de ces livres ne sont dans aucune catégorie du navigateur '
-                       f'd\'étiquettes. <b>{proposed}</b> ont une catégorie proposée. Les lignes cochées y seront ajoutées ; '
-                       'décochez une ligne ou choisissez une autre catégorie.<br>Avec <b>Ranger</b>, les tags non cochés '
-                       'sont retenus comme écartés et ne seront plus proposés. <b>Plus tard</b> ne change rien.', self)
-        label.setWordWrap(True)
-        l.addWidget(label)
-        t = self.table = QTableWidget(len(items), 5, self)
-        t.setHorizontalHeaderLabels(['', 'Tag', 'Livres', 'Champ AO3', 'Catégorie'])
-        t.verticalHeader().setVisible(False)
-        t.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        for i, (tag, count, field, cat) in enumerate(items):
-            check = QTableWidgetItem()
-            check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-            check.setCheckState(Qt.CheckState.Checked if cat else Qt.CheckState.Unchecked)
-            t.setItem(i, 0, check)
-            for col, text in ((1, tag), (2, str(count)), (3, field or '')):
-                item = QTableWidgetItem(text)
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                item.setToolTip(text)
-                t.setItem(i, col, item)
-            cb = QComboBox(t)
-            cb.addItem('')
-            cb.addItems(categories)
-            cb.setCurrentIndex(max(0, cb.findText(cat or '')))
-            cb.wheelEvent = lambda ev: ev.ignore()
-            # choosing a category ticks the row, emptying it unticks it
-            cb.currentTextChanged.connect(lambda text, row=i: self.table.item(row, 0).setCheckState(
-                Qt.CheckState.Checked if text else Qt.CheckState.Unchecked))
-            t.setCellWidget(i, 4, cb)
-        t.resizeColumnsToContents()
-        t.setColumnWidth(1, min(430, max(240, t.columnWidth(1))))
-        t.setColumnWidth(3, min(130, t.columnWidth(3)))
-        t.setColumnWidth(4, 200)
-        t.horizontalHeader().setStretchLastSection(True)
-        l.addWidget(t)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText('Ranger')
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText('Plus tard')
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        l.addWidget(bb)
-        self.resize(1000, min(820, 170 + 34 * len(items)))
-
-    def choices(self):
-        '''{category: [tag, ...]} for the checked rows that have a category.'''
-        result = {}
-        for i, (tag, _, _, _) in enumerate(self.items):
-            cat = self.table.cellWidget(i, 4).currentText().strip()
-            if cat and self.table.item(i, 0).checkState() == Qt.CheckState.Checked:
-                result.setdefault(cat, []).append(tag)
-        return result
-
-
 class FanficTaggerAction(InterfaceAction):
     name = NAME
     action_spec = (NAME, None, 'Étiqueter les fanfictions sélectionnées : ship, rating, longueur, époque', None)
     popup_type = QToolButton.ToolButtonPopupMode.MenuButtonPopup
     action_type = 'current'
     dont_add_to = frozenset(['context-menu-device'])
+    # (emitted from Calibre's database thread, received in the interface's)
+    tags_changed = pyqtSignal(object)
 
     def genesis(self):
         icon = get_icons('images/icon.png', NAME)  # noqa: F821 (provided by Calibre to plugin modules)
@@ -301,10 +152,238 @@ class FanficTaggerAction(InterfaceAction):
         self.create_menu_action(m, 'fanfic-tagger-import-files', 'Importer des fichiers, puis étiqueter',
                                 icon='mimetypes/epub.png', triggered=self.import_files)
         m.addSeparator()
+        self.create_menu_action(m, 'fanfic-tagger-library', 'Appliquer les règles à toute la bibliothèque…',
+                                icon='edit-redo.png', triggered=self.apply_to_library)
+        self.create_menu_action(m, 'fanfic-tagger-journal', 'Journal des remplacements…',
+                                icon='dialog_information.png', triggered=self.show_journal)
+        m.addSeparator()
         self.create_menu_action(m, 'fanfic-tagger-configure', 'Configurer…', icon='config.png', triggered=self.configure)
+        self.pending = set()
+        self.pending_timer = QTimer(self)
+        self.pending_timer.setSingleShot(True)
+        self.pending_timer.timeout.connect(self.apply_rules_to_pending)
+        self.tags_changed.connect(self.queue_books, type=Qt.ConnectionType.QueuedConnection)
+        # Calibre keeps only a weak reference to a listener: this one must live as long as the action
+        self.listener = self.on_db_event
 
     def configure(self):
         self.interface_action_base_plugin.do_user_config(self.gui)
+
+    # ------------------------------------------------------------ automatic rules
+
+    def initialization_complete(self):
+        self.listen(self.gui.current_db)
+
+    def library_changed(self, db):
+        self.pending.clear()
+        self.listen(db)
+
+    def listen(self, db):
+        try:
+            db.new_api.add_listener(self.listener)
+        except Exception:
+            traceback.print_exc()
+
+    def on_db_event(self, event_type, *args):
+        '''Called by Calibre in its database thread: (event type, library id, event data).'''
+        from calibre.db.listeners import EventType
+        data = args[-1] if args else ()
+        if event_type == EventType.metadata_changed and data and data[0] == 'tags':
+            self.tags_changed.emit(set(data[1]))
+        elif event_type == EventType.book_created and data:
+            self.tags_changed.emit({data[0]})
+
+    def queue_books(self, ids):
+        if prefs['auto_rules']:
+            self.pending |= set(ids)
+            self.pending_timer.start(800)  # one pass for a burst of changes (FanFicFare updates many)
+
+    def apply_rules_to_pending(self):
+        '''The spelling rules on the books whose tags just changed, without a window: a line in the
+        status bar and in the journal. Their own writes come back here and change nothing more.'''
+        ids, self.pending = self.pending, set()
+        db = self.gui.current_db.new_api
+        ids = [i for i in ids if db.has_id(i)]
+        if not ids:
+            return
+        try:
+            lr = LibraryRules(db)
+            new_tags, lines, changes = {}, [], []
+            for book_id in ids:
+                tags = list(db.field_for('tags', book_id))
+                after, book_changes = lr.rules.normalize_tags(tags)
+                if book_changes:
+                    new_tags[book_id] = after
+                    changes.extend(book_changes)
+                    title = db.field_for('title', book_id)
+                    lines += [f'{title} : {old} → {new}' for old, new, _ in book_changes]
+            if not new_tags:
+                return
+            db.set_field('tags', new_tags)
+            self.file_changes(lr, changes)
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(new_tags))
+            journal(lines)
+            self.gui.status_bar.show_message(
+                f'{NAME} : {len(changes)} tag(s) remplacé(s) sur {len(new_tags)} livre(s) (voir le journal)', 8000)
+        except Exception:
+            traceback.print_exc()
+
+    def file_changes(self, lr, changes):
+        '''Files the new forms of the tags where their variants were, and the cited and past ones in
+        their own category, without asking (automatic rules).'''
+        db = self.gui.current_db.new_api
+        all_tags = db.all_field_names('tags')
+        cats, moves = library_pass.file_tags(lr.categories, all_tags, changes, lr.rules, lr.names)
+        changed = {c: tags for c, tags in cats.items() if tags != lr.categories.get(c)}
+        if changed:
+            write_categories(self.gui, changed)
+            set_missing_icons(self.gui, self, lr.names)
+            journal([f'catégorie : {tag} {source or "—"} → {target or "(retiré)"}' for tag, source, target in moves])
+
+    def show_journal(self):
+        JournalDialog(read_journal(), self.gui).exec()
+
+    # ------------------------------------------------------------ the whole library
+
+    def apply_to_library(self):
+        '''Applies the rules to every book, after a preview: spelling of the tags, type, length and
+        word count of the books, categories (renamed, created, tags moved).'''
+        db = self.gui.current_db.new_api
+        cp = core_prefs()
+        lr = LibraryRules(db)
+        col = self.words_column(db)
+        chapters_col = self.chapter_columns(db)['chapters']
+        ids = list(db.all_book_ids())
+        books = []
+        for book_id in ids:
+            books.append({'id': book_id, 'title': db.field_for('title', book_id) or '',
+                          'authors': ' & '.join(db.field_for('authors', book_id) or ()),
+                          'tags': list(db.field_for('tags', book_id)),
+                          'words': db.field_for(col, book_id) if col else None,
+                          'chapters': db.field_for(chapters_col, book_id) if chapters_col else None})
+        # the books without a word count: their front page's, failing it their text counted
+        counted = {}
+        missing = [b for b in books if col and not b['words']]
+        if missing:
+            progress = QProgressDialog('Comptage des mots…', 'Annuler', 0, len(missing), self.gui)
+            progress.setWindowTitle(NAME)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            for n, b in enumerate(missing):
+                progress.setValue(n)
+                progress.setLabelText(b['title'])
+                QApplication.processEvents()
+                if progress.wasCanceled():
+                    return
+                found = self.words_of(db, b['id'], b['tags'])
+                if found:
+                    counted[b['id']] = found
+            progress.setValue(len(missing))
+        names = category_names()
+        applied = prefs['category_names_applied']
+        ships = [label for label, _ in core.parse_ships(cp['ships'])]
+        guess = core.CategoryGuesser(lr.categories, core.parse_category_rules(prefs['category_rules']), ships,
+                                     lr.names, lr.rules).guess
+        kept = db.pref(NOTES_KEPT_PREF, []) or []
+        refused = db.pref(PASS_REFUSED_PREF, []) or []
+        similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
+        plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
+                                 refused=refused, similar_kept=similar_kept)
+        if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
+                and not plan['similar']:
+            # (the icons and the names are still made right: a pass may have stopped before them)
+            set_missing_icons(self.gui, self, names)
+            prefs['category_names_applied'] = dict(names)
+            return info_dialog(self.gui, NAME, 'Rien à changer : la bibliothèque suit déjà toutes les règles.', show=True)
+        d = LibraryPassDialog(plan, self.gui)
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        skipped, renames, targets, notes = d.skipped(), d.renames(), d.targets(), d.notes_chosen()
+        merges, similar_left = d.similar_choices()
+        self.remember_kept(db, similar_left)
+        # a merge is a rename into an existing tag: on every book, and in the alias table
+        renames = {**merges, **renames}
+        if renames:
+            # a rename is a spelling variant: it goes to the alias table, to last after the next update
+            prefs['aliases'] = (prefs['aliases'].rstrip('\n') + "\n# Renommés dans l'aperçu du passage\n"
+                                + '\n'.join(library_pass.alias_lines(renames)) + '\n')
+            lr = LibraryRules(db)
+        if renames or skipped:
+            plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
+                                     guess=guess, kept_notes=kept, refused=refused,
+                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [])
+        # a tag in no category sent to none in the preview: left there on purpose, not proposed again
+        unranged = {t for t, source, _ in plan['moves'] if not source}
+        no_place = [renames.get(t, t) for t, c in targets.items() if not c and t in unranged]
+        if no_place:
+            db.set_pref(PASS_REFUSED_PREF, sorted(set(refused) | set(no_place), key=str.lower))
+        # a tag that looks like an author's note and was given a place, in either tab: decided, not
+        # proposed again (sent back to where it already is, it is simply left there)
+        where = dict(plan['author_notes'] + plan['author_notes_doubtful'])
+        decided = {t for t in notes} | {t for t in targets if t in where}
+        if decided:
+            db.set_pref(NOTES_KEPT_PREF, sorted(set(kept) | {renames.get(t, t) for t in decided}, key=str.lower))
+        notes = {t: c for t, c in notes.items() if not (c in where.get(t, ()) and t not in renames)}
+        chosen = {lr.rules.normalize(renames.get(t, t))[0]: c for t, c in {**targets, **notes}.items()}
+        if chosen:
+            plan['categories'] = library_pass.move_tags(plan['categories'], chosen)
+            plan['moves'] = [m for m in plan['moves'] if m[0] not in chosen] + \
+                [(t, 'choisi dans l\'aperçu', c) for t, c in chosen.items()]
+        try:
+            saved = backup(db)
+        except Exception:
+            return error_dialog(self.gui, NAME, 'La copie de sécurité a échoué : rien n\'a été écrit.',
+                                det_msg=traceback.format_exc(), show=True)
+        tags = {b['id']: b['after'] for b in plan['books'] if b['after'] != b['tags']}
+        words = {b['id']: b['words_new'] for b in plan['books'] if b['words_new']}
+        if tags:
+            db.set_field('tags', tags)
+        if words and col:
+            db.set_field(col, words)
+        changed = {c: t for c, t in plan['categories'].items() if t != plan['categories_before'].get(c)}
+        if changed or plan['renames']:
+            write_categories(self.gui, changed, plan['renames'])
+        set_missing_icons(self.gui, self, names)
+        prefs['category_names_applied'] = dict(names)
+        if tags or words:
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words))
+        self.gui.tags_view.recount()
+        report = self.report(plan, saved)
+        journal(['toute la bibliothèque : ' + line for line in report.split('\n')])
+        info_dialog(self.gui, NAME, summary(plan) + f'<br><br>Copie de sécurité faite avant d\'écrire :<br>{saved}',
+                    det_msg=report, show=True)
+
+    def report(self, plan, saved):
+        '''The detailed report of a library pass (plain text).'''
+        lines = [summary(plan).replace('<b>', '').replace('</b>', '').replace('<br>', '\n'), f'Copie de sécurité : {saved}', '']
+        for b in plan['books']:
+            for old, new, _ in b['changes']:
+                lines.append(f"{b['title']} : {old} → {new}")
+            if b['words_new']:
+                lines.append(f"{b['title']} : {b['words_new']} mots" + (f" ({b['note']})" if b['note'] else ''))
+            if b['length']:
+                lines.append(f"{b['title']} : longueur {b['length'][0] or '—'} → {b['length'][1]}")
+        for old, new in plan['renames']:
+            lines.append(f'catégorie renommée : {old} → {new}')
+        for tag, source, target in plan['moves']:
+            lines.append(f'catégorie : {tag} {source or "—"} → {target or "(retiré)"}')
+        return '\n'.join(lines)
+
+    def words_of(self, db, book_id, tags):
+        '''(words, language, by default) for a book without a word count: a fanfic's front page
+        gives it, otherwise its text is counted (Count Pages' method). None without an EPUB.'''
+        path = next((db.format_abspath(book_id, f) for f in ('EPUB', 'ORIGINAL_EPUB') if db.has_format(book_id, f)), None)
+        if not path:
+            return None
+        try:
+            if core.TYPE_FANFIC.lower() in {t.lower() for t in tags}:
+                words = core.read_epub(path)['words']
+                if words:
+                    return words, '', False
+            return wordcount.count_words(path, db.field_for('languages', book_id))
+        except Exception:
+            traceback.print_exc()
+            return None
 
     # ------------------------------------------------------------ tagging
 
@@ -346,6 +425,7 @@ class FanficTaggerAction(InterfaceAction):
     def analyse(self, ids):
         db = self.gui.current_db.new_api
         cp = core_prefs()
+        lr = LibraryRules(db)
         col = self.words_column(db)
         progress = QProgressDialog('Lecture des EPUB…', 'Annuler', 0, len(ids), self.gui)
         progress.setWindowTitle(NAME)
@@ -362,20 +442,32 @@ class FanficTaggerAction(InterfaceAction):
             year = getattr(mi.pubdate, 'year', 0) or 0
             existing = {'publisher': mi.publisher, 'tags': list(mi.tags or ()), 'year': year if year > 1000 else None,
                         'words': db.field_for(col, book_id) if col else None}
-            if info and not info['words'] and not existing['words'] and (info['source'] or core.source_from_publisher(mi.publisher)):
+            default_lang = ''
+            if path and not (info and info['words']) and not existing['words']:
+                # no count on a front page nor in the column: the text is counted (Count Pages' method)
                 try:
-                    existing['words'] = core.count_words(path)
+                    words, lang, by_default = wordcount.count_words(path, mi.languages)
+                    existing.update(words=words, words_counted=True)
+                    default_lang = lang if by_default else ''
                 except Exception:
                     traceback.print_exc()
             result = core.compute_tags(info, existing, cp)
+            if default_lang:
+                result['notes'].append(f'compté avec la langue par défaut ({default_lang})')
             if not path and info is None and result['type'] == core.TYPE_FANFIC:
                 result['notes'].insert(0, 'ni EPUB ni MOBI lisible : seules les données de Calibre ont servi')
             publisher = core.missing_publisher(mi.publisher, result['type'], prefs['default_publisher'])
             if publisher:
                 result['notes'].append(f'éditeur ajouté : {publisher}')
+            tag_fields = dict(info['tag_fields']) if info else {}
+            characters = [t for t in existing['tags'] if tag_fields.get(t.lower()) == 'characters']
+            normalized, changes = lr.rules.normalize_tags(existing['tags'], characters)
+            for old, new, _ in changes:
+                if old.lower() in tag_fields:
+                    tag_fields.setdefault(new.lower(), tag_fields[old.lower()])
             rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
-                         'publisher': mi.publisher, 'tags': existing['tags'], 'result': result,
-                         'tag_fields': info['tag_fields'] if info else {}})
+                         'publisher': mi.publisher, 'tags': existing['tags'], 'normalized': normalized,
+                         'changes': changes, 'result': result, 'tag_fields': tag_fields})
         progress.setValue(len(ids))
         return rows
 
@@ -384,20 +476,46 @@ class FanficTaggerAction(InterfaceAction):
         if not rows:
             return
         cp = core_prefs()
-        d = PreviewDialog(rows, cp, self.gui)
+        filing = 0
+        if prefs['categorize']:
+            # what the second window will show, if the proposed tags are kept
+            try:
+                proposed = [(core.merge_tags(row['normalized'], {f: row['result'][f] for f in core.FAMILIES}, cp),
+                             row['tag_fields'], row['changes']) for row in rows]
+                filing = len(self.filing_items(proposed))
+            except Exception:
+                traceback.print_exc()
+        db = self.gui.current_db.new_api
+        try:
+            similar = self.similar_items(db, rows)
+        except Exception:
+            traceback.print_exc()
+            similar = []
+        d = PreviewDialog(rows, cp, filing, self.gui, similar)
         if d.exec() != QDialog.DialogCode.Accepted:
             return
-        db = self.gui.current_db.new_api
+        merges, similar_left = d.similar_choices()
+        self.remember_kept(db, similar_left)
+        if merges:
+            prefs['aliases'] = (prefs['aliases'].rstrip('\n') + "\n# Fusionnés dans l'aperçu des étiquettes\n"
+                                + '\n'.join(library_pass.alias_lines(merges)) + '\n')
+        merged = {t.lower(): new for t, new in merges.items()}
         col = self.words_column(db)
         columns = self.chapter_columns(db)
         tags, words, publishers = {}, {}, {}
         values = {key: {} for key in columns}
-        books = []  # (final tags, AO3 fields) of each book, for the categories
+        books = []  # (final tags, AO3 fields, replacements) of each book, for the categories
+        lines = []
         for row, chosen in d.choices():
-            new_tags = core.merge_tags(row['tags'], chosen, cp)
+            new_tags = core.merge_tags(row['normalized'], chosen, cp)
+            if merged:
+                done = [(t, merged[t.lower()], 'alias') for t in new_tags if t.lower() in merged]
+                new_tags = list(dict.fromkeys(merged.get(t.lower(), t) for t in new_tags))
+                row = dict(row, changes=row['changes'] + done)
             if new_tags != row['tags']:
                 tags[row['id']] = new_tags
-            books.append((new_tags, row['tag_fields']))
+            books.append((new_tags, row['tag_fields'], row['changes']))
+            lines += [f"{row['title']} : {old} → {new}" for old, new, _ in row['changes']]
             # (decided on the type chosen in the preview, which may differ from the proposed one)
             publisher = core.missing_publisher(row['publisher'], chosen['type'], prefs['default_publisher'])
             if publisher:
@@ -423,6 +541,7 @@ class FanficTaggerAction(InterfaceAction):
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(changed)
         if publishers:
             self.gui.tags_view.recount()
+        journal(lines)
         self.gui.status_bar.show_message(f'{NAME} : {len(changed)} livre(s) mis à jour', 5000)
         if prefs['categorize']:
             try:
@@ -431,62 +550,101 @@ class FanficTaggerAction(InterfaceAction):
                 error_dialog(self.gui, NAME, 'Le rangement des tags dans les catégories a échoué ; '
                              'les étiquettes, elles, sont enregistrées.', det_msg=traceback.format_exc(), show=True)
 
+    def similar_items(self, db, rows):
+        '''The new tags of these books (on no other book of the library) close to a tag of the
+        library: [(tag, its books here, [(close tag, its books, why)])].'''
+        names = db.get_id_map('tags')
+        usage = {names[i]: n for i, n in db.get_usage_count_by_id('tags').items() if i in names}
+        here = collections.Counter(t for row in rows for t in row['normalized'])
+        library = {t.lower(): n for t, n in usage.items()}
+        new = {t: n for t, n in here.items() if library.get(t.lower(), 0) <= n}
+        others = {t: n for t, n in usage.items() if n > here.get(t, 0) and t.lower() not in {x.lower() for x in new}}
+        return library_pass.similar_tags(others, LibraryRules(db).rules, new, db.pref(SIMILAR_KEPT_PREF, []) or [])
+
+    def remember_kept(self, db, tags):
+        '''Tags shown close to another one and kept as they are: not offered again.'''
+        if tags:
+            kept = db.pref(SIMILAR_KEPT_PREF, []) or []
+            db.set_pref(SIMILAR_KEPT_PREF, sorted(set(kept) | set(tags), key=str.lower))
+
     # ------------------------------------------------------------ tag categories
 
-    def categorize(self, books):
-        '''Proposes a category of the Tag browser for the tags of these books that are in none.
-        books: [(tags, AO3 fields {tag in lower case: field})].'''
-        legacy = self.gui.current_db
-        db = legacy.new_api
-        stored = db.pref('user_categories', {}) or {}
-        categories = {c: [item[0] for item in items if item[1] == 'tags'] for c, items in stored.items()}
+    def filing_items(self, books):
+        '''What the categories window shows for these books: [(tag, number of books, AO3 field,
+        category it leaves or '', proposed category or None)], the tags in no category and the
+        moves the rules call for. books: [(tags, AO3 fields {tag in lower case: field}, replacements)].'''
+        db = self.gui.current_db.new_api
+        lr = LibraryRules(db)
+        categories = lr.categories
         if not categories:
-            return
+            return []
         ships = [label for label, _ in core.parse_ships(core_prefs()['ships'])]
-        guesser = core.CategoryGuesser(categories, core.parse_category_rules(prefs['category_rules']), ships)
+        guesser = core.CategoryGuesser(categories, core.parse_category_rules(prefs['category_rules']), ships,
+                                       lr.names, lr.rules)
         left_out = {t.lower() for t in db.pref(LEFT_OUT_PREF, []) or []}
-        counts, fields, characters = collections.Counter(), {}, {}
-        for book_tags, tag_fields in books:
+        where = {}
+        for cat, cat_tags in categories.items():
+            for t in cat_tags:
+                where.setdefault(t.lower(), []).append(cat)
+        counts, fields, characters, sources = collections.Counter(), {}, {}, {}
+        for book_tags, tag_fields, changes in books:
             book_characters = [t for t in book_tags if tag_fields.get(t.lower()) == 'characters']
-            for tag in guesser.unranged(book_tags):
-                if tag.lower() in left_out:
+            variants = {new.lower(): old for old, new, _ in changes}
+            for tag in book_tags:
+                role = lr.rules.role(tag)
+                ranged = where.get(tag.lower(), [])
+                if role:
+                    target = lr.names[role]
+                    if target in ranged:
+                        continue
+                    leaving = [c for c in ranged if c in (lr.names[core.CAT_CHARACTERS], lr.names[core.CAT_RELATIONS],
+                                                          lr.names[core.CAT_MENTIONED], lr.names[core.CAT_PAST],
+                                                          lr.names[core.CAT_FRIENDSHIP], lr.names[core.CAT_TRAITS])]
+                    sources[tag] = (', '.join(leaving), target)
+                elif ranged or tag.lower() in left_out:
                     continue
+                elif tag.lower() in variants and where.get(variants[tag.lower()].lower()):
+                    # the reference form goes where its variant was
+                    sources[tag] = ('', where[variants[tag.lower()].lower()][0])
                 counts[tag] += 1
                 fields.setdefault(tag, tag_fields.get(tag.lower()))
                 characters.setdefault(tag, book_characters)
-        if not counts:
+        items = []
+        for t in counts:
+            source, target = sources.get(t, ('', None))
+            items.append((t, counts[t], fields[t], source, target or guesser.guess(t, fields[t], characters[t])))
+        # the moves first, then the proposed ones grouped by category, then the others; the most frequent first
+        items.sort(key=lambda x: (not x[3], x[4] is None, x[4] or '', -x[1], x[0].lower()))
+        return items
+
+    def categorize(self, books):
+        '''Proposes where the tags of these books go in the categories of the Tag browser.
+        books: [(tags, AO3 fields {tag in lower case: field}, replacements)].'''
+        items = self.filing_items(books)
+        if not items:
             return
-        items = [(t, counts[t], fields[t], guesser.guess(t, fields[t], characters[t])) for t in counts]
-        # the proposed ones first, grouped by category, then the others; the most frequent first
-        items.sort(key=lambda x: (x[3] is None, x[3] or '', -x[1], x[0].lower()))
-        d = CategoriesDialog(items, sorted(categories, key=str.lower), self.gui)
+        db = self.gui.current_db.new_api
+        lr = LibraryRules(db)
+        d = CategoriesDialog(items, sorted(lr.categories, key=str.lower), self.gui)
         if d.exec() != QDialog.DialogCode.Accepted:
             return
         chosen = d.choices()
-        # what was shown and not ranged is left out on purpose: not proposed again
-        ranged_now = {t.lower() for tags in chosen.values() for t in tags}
-        newly_left_out = [t for t, _, _, _ in items if t.lower() not in ranged_now]
+        # the new tags shown and not ranged are left out on purpose: not proposed again
+        ranged_now = {tag.lower() for tag, _, _ in chosen}
+        newly_left_out = [t for t, _, _, source, _ in items if not source and t.lower() not in ranged_now]
         if newly_left_out:
             db.set_pref(LEFT_OUT_PREF, sorted(set(db.pref(LEFT_OUT_PREF, []) or []) | set(newly_left_out), key=str.lower))
         if not chosen:
             return
-        stored = db.pref('user_categories', {}) or {}
-        added = 0
-        for cat, cat_tags in chosen.items():
-            present = {item[0] for item in stored.get(cat, [])}
-            for tag in cat_tags:
-                if tag not in present:
-                    stored.setdefault(cat, []).append([tag, 'tags', 0])
-                    added += 1
-        # (as Calibre does it: the categories must be removed before the preference is set)
-        legacy.field_metadata.remove_user_categories()
-        db.set_pref('user_categories', stored)
-        db.refresh_search_locations()
-        self.gui.tags_view.recount()
-        signal = getattr(self.gui, 'user_categories_edited', None)
-        if signal is not None:
-            signal.emit()
-        self.gui.status_bar.show_message(f'{NAME} : {added} tag(s) rangé(s) dans les catégories', 5000)
+        cats = {c: list(tags) for c, tags in lr.categories.items()}
+        for tag, source, target in chosen:
+            for cat in [c.strip() for c in source.split(',') if c.strip()]:
+                cats[cat] = [t for t in cats.get(cat, []) if t.lower() != tag.lower()]
+            if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
+                cats.setdefault(target, []).append(tag)
+        write_categories(self.gui, {c: t for c, t in cats.items() if t != lr.categories.get(c)})
+        set_missing_icons(self.gui, self, lr.names)
+        self.gui.status_bar.show_message(f'{NAME} : {len(chosen)} tag(s) rangé(s) dans les catégories', 5000)
 
     # ------------------------------------------------------------ folder import
 

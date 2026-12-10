@@ -74,16 +74,16 @@ class ReadEpub(unittest.TestCase):
         self.assertEqual(info['source'], 'ao3')
         self.assertEqual((info['year'], info['words'], info['chapters'], info['chapters_planned']), (2021, 123456, 30, 30))
         self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']),
-                         ('Fanfiction', 'Dramione', 'Rated E', 'Long Fic', 'Modern Fic'))
+                         ('Fanfiction', 'Dramione', 'Rated E', 'Novel', 'Modern Fic'))
         self.assertEqual(r['doubts'], set())
         self.assertTrue(r['words_exact'])
 
     def test_ao3_thresholds(self):
         for words, chapters, published, length, era in (
-            ('50,000', '5/5', '2009-12-31', 'Short Fic', 'Very Old Fic'),
-            ('50,001', '5/5', '2010-01-01', 'Long Fic', 'Old Fic'),
-            ('250,000', '5/5', '2015-01-01', 'Long Fic', 'Contemporary Fic'),
-            ('250,001', '5/5', '2019-12-31', 'Huge Fic', 'Contemporary Fic'),
+            ('50,000', '5/5', '2009-12-31', 'Short', 'Very Old Fic'),
+            ('50,001', '5/5', '2010-01-01', 'Novel', 'Old Fic'),
+            ('250,000', '5/5', '2015-01-01', 'Novel', 'Contemporary Fic'),
+            ('250,001', '5/5', '2019-12-31', 'Epic', 'Contemporary Fic'),
             ('80,000', '1/1', '2020-01-01', 'One Shot', 'Modern Fic'),
         ):
             _, r = self.tags({'a.xhtml': ao3_preface(words=words, chapters=chapters, published=published)})
@@ -120,7 +120,7 @@ class ReadEpub(unittest.TestCase):
         info, r = self.tags({'introduction.xhtml': FICHUB, 'chap_1.xhtml': '<html><body>x</body></html>'})
         self.assertEqual(info['source'], 'ffn')
         self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']),
-                         ('Fanfiction', 'Dramione', 'Rated M', 'Long Fic', 'Old Fic'))
+                         ('Fanfiction', 'Dramione', 'Rated M', 'Novel', 'Old Fic'))
         self.assertEqual(r['doubts'], {'ship'})  # two characters without brackets: to be checked
 
     def test_wattpad(self):
@@ -130,10 +130,11 @@ class ReadEpub(unittest.TestCase):
                                          'c.xhtml': '<html><body><p>one two three don\'t</p></body></html>'}, extra)
         info = core.read_epub(path)
         self.assertEqual((info['source'], info['year'], info['rating']), ('wattpad', 2023, 'Mature'))
-        self.assertEqual(core.count_words(path), 4)
-        r = core.compute_tags(info, {'words': 60000}, PREFS)
-        self.assertEqual((r['ship'], r['rating'], r['length'], r['era']), ('Dramione', 'Rated M', 'Long Fic', 'Modern Fic'))
-        self.assertEqual(r['doubts'], {'length'})  # estimated word count
+        # no count on the front page: the words counted in the text are the reference, and written
+        r = core.compute_tags(info, {'words': 60000, 'words_counted': True}, PREFS)
+        self.assertEqual((r['ship'], r['rating'], r['length'], r['era']), ('Dramione', 'Rated M', 'Novel', 'Modern Fic'))
+        self.assertEqual((r['doubts'], r['words_exact']), (set(), True))
+        self.assertIn('mots comptés dans le texte', r['notes'])
         # without the mature flag, a Wattpad story is general
         info = core.read_epub(make_epub(self.tmp.name, {'t.xhtml': '<html><body>x</body></html>'},
                                         '<dc:publisher>Wattpad</dc:publisher>'))
@@ -143,13 +144,30 @@ class ReadEpub(unittest.TestCase):
     def test_book(self):
         info, r = self.tags({'a.xhtml': '<html><body><p>A novel.</p></body></html>'}, existing={'publisher': 'Gallimard'})
         self.assertIsNone(info['source'])
-        self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']), ('Book', '', '', '', ''))
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length'], r['era']), ('Ebook', '', '', '', ''))
+
+    def test_book_length_from_its_words(self):
+        info, r = self.tags({'a.xhtml': '<html><body><p>A novel.</p></body></html>'},
+                            existing={'publisher': 'Gallimard', 'words': 108462, 'words_counted': True})
+        self.assertEqual((r['type'], r['length'], r['words'], r['words_exact']), ('Ebook', 'Novel', 108462, True))
+        self.assertEqual(core.book_length_tag(814, PREFS), 'Short')      # never "One Shot": no chapters
+        self.assertEqual(core.book_length_tag(404421, PREFS), 'Epic')
+        self.assertEqual(core.book_length_tag(None, PREFS), '')
+
+    def test_former_length_tags_are_renamed(self):
+        chosen = {'type': 'Fanfiction', 'ship': '', 'rating': '', 'length': 'Novel', 'era': ''}
+        self.assertEqual(core.merge_tags(['Long Fic', 'Fluff'], chosen, PREFS), ['Fluff', 'Fanfiction', 'Novel'])
+        self.assertEqual(core.merge_tags(['Short Fic', 'Fluff'], chosen, PREFS), ['Fluff', 'Fanfiction', 'Novel'])
+
+    def test_former_book_type_is_renamed(self):
+        chosen = {'type': 'Ebook', 'ship': '', 'rating': '', 'length': 'Novel', 'era': ''}
+        self.assertEqual(core.merge_tags(['Book', 'Fantasy'], chosen, PREFS), ['Fantasy', 'Ebook', 'Novel'])
 
     def test_missing_publisher(self):
-        self.assertEqual(core.missing_publisher(None, 'Book', ' Some Press '), 'Some Press')
-        self.assertEqual(core.missing_publisher('Gallimard', 'Book', 'Some Press'), '')   # never replaced
+        self.assertEqual(core.missing_publisher(None, 'Ebook', ' Some Press '), 'Some Press')
+        self.assertEqual(core.missing_publisher('Gallimard', 'Ebook', 'Some Press'), '')   # never replaced
         self.assertEqual(core.missing_publisher('', 'Fanfiction', 'Some Press'), '')      # books only
-        self.assertEqual(core.missing_publisher('', 'Book', ''), '')                      # setting left empty
+        self.assertEqual(core.missing_publisher('', 'Ebook', ''), '')                      # setting left empty
 
     def test_older_era_tag_is_kept(self):
         page = {'a.xhtml': ao3_preface(published='2021-03-04')}
@@ -168,9 +186,10 @@ class ReadEpub(unittest.TestCase):
         existing = {'publisher': 'Archive of Our Own', 'year': 2026, 'words': 30000,
                     'tags': ['Fanworks', 'Explicit', 'Hermione Granger/Draco Malfoy']}
         _, r = self.tags({'a.xhtml': '<html><body><p>text</p></body></html>'}, existing=existing)
-        self.assertEqual((r['type'], r['ship'], r['rating'], r['length']), ('Fanfiction', 'Dramione', 'Rated E', 'Short Fic'))
+        self.assertEqual((r['type'], r['ship'], r['rating'], r['length']), ('Fanfiction', 'Dramione', 'Rated E', 'Short'))
         self.assertEqual(r['era'], '')  # Calibre's date is the download date for AO3: not used
-        self.assertEqual(r['doubts'], {'length', 'era'})
+        # (the column holds only front-page or counted words: its value is no doubt)
+        self.assertEqual(r['doubts'], {'era'})
 
 
 class ReadAo3Html(unittest.TestCase):
@@ -277,8 +296,8 @@ class Categories(unittest.TestCase):
 
     CATS = {
         'Featuring': ['Hermione Granger', 'Draco Malfoy', 'Theodore Nott', 'Ron Weasley'],
-        'Caractérisation': ['BAMF Hermione Granger'], 'Relations': [], 'Trope': ['Slow Burn'], 'Smut': [],
-        'Atmosphère': ['Fluff'], 'Trigger Warnings': [], 'Setting': ['Hogwarts 8th Year'], 'POV': [],
+        'Caractérisation': ['BAMF Hermione Granger'], 'Relations': [], 'Trope': ['Slow Burn'], 'Spice': [],
+        'Atmosphère': ['Fluff'], 'TW': [], 'Setting': ['Hogwarts 8th Year'], 'POV': [],
         'Ending': [], "Notes d'auteur": [], 'Univers': [], 'AO3': [], 'Ship': ['Dramione'], 'Audience': [],
         'Longueur': [], 'Ancienneté': [], 'Type': [], 'Safe Space': [],
     }
@@ -300,10 +319,10 @@ class Categories(unittest.TestCase):
             ('slowburn', None, 'Trope'),
             ('Tomione', None, 'Ship'),                                # the plugin's own tags
             ('Rated E', None, 'Audience'),
-            ('Long Fic', None, 'Longueur'),
+            ('Novel', None, 'Longueur'),
             ('Blaise Zabini', 'characters', 'Featuring'),             # AO3 fields
             ('Ginny Weasley/Blaise Zabini', 'relationships', 'Relations'),
-            ('Graphic Depictions Of Violence', 'archive warnings', 'Trigger Warnings'),
+            ('Graphic Depictions Of Violence', 'archive warnings', 'TW'),
             ('No Archive Warnings Apply', 'archive warnings', 'AO3'),
             ('Mature', 'rating', 'AO3'),
             ('Harry Potter - J. K. Rowling', 'fandoms', 'Univers'),
@@ -316,16 +335,16 @@ class Categories(unittest.TestCase):
             ('Draco Malfoy Needs a Hug', 'additional tags', 'Caractérisation'),
             ('Past Hermione Granger/Ron Weasley', 'additional tags', 'Relations'),
             ('Draco Malfoy & Theodore Nott Friendship', 'additional tags', 'Relations'),
-            ('Self-Harm', 'additional tags', 'Trigger Warnings'),
-            ('Mentions of Suicide', 'additional tags', 'Trigger Warnings'),
+            ('Self-Harm', 'additional tags', 'TW'),
+            ('Mentions of Suicide', 'additional tags', 'TW'),
             ('No Major Character Death', 'additional tags', 'Safe Space'),   # what the fic promises not to hold
             ('no non-con', 'additional tags', 'Safe Space'),
             ('No cheating', 'additional tags', 'Safe Space'),
-            ('Non-Graphic Violence', 'additional tags', 'Trigger Warnings'),
-            ('No there will be violence', 'additional tags', 'Trigger Warnings'),
-            ("death (no one you'd care about)", 'additional tags', 'Trigger Warnings'),  # a warning stays a warning
+            ('Non-Graphic Violence', 'additional tags', 'TW'),
+            ('No there will be violence', 'additional tags', 'TW'),
+            ("death (no one you'd care about)", 'additional tags', 'TW'),  # a warning stays a warning
             ("it's a slow build my friends", 'additional tags', "Notes d'auteur"),
-            ('Oral Sex', 'additional tags', 'Smut'),
+            ('Oral Sex', 'additional tags', 'Spice'),
             ('Criminal Analyst Hermione Granger', 'additional tags', 'Caractérisation'),
             ('Forced Proximity', 'additional tags', 'Trope'),
             ('Alternate Universe - Canon Divergence', 'additional tags', 'Setting'),
@@ -333,7 +352,8 @@ class Categories(unittest.TestCase):
             ('Happy Ending', 'additional tags', 'Ending'),
             ('POV Draco Malfoy', 'additional tags', 'POV'),
             ('Light Angst', 'additional tags', 'Atmosphère'),
-            ('Quidditch', 'additional tags', None),                   # nothing fits: left out
+            ('Quidditch', 'additional tags', 'Lore'),                # the wizarding world (a category created on demand)
+            ('Odd Little Thing', 'additional tags', None),            # nothing fits: left out
         )
         for tag, field, cat in cases:
             self.assertEqual(g.guess(tag, field), cat, tag)
@@ -354,20 +374,20 @@ class Categories(unittest.TestCase):
 class MergeTags(unittest.TestCase):
 
     def test_adds_next_to_site_tags(self):
-        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Long Fic', 'era': 'Modern Fic'}
+        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Novel', 'era': 'Modern Fic'}
         self.assertEqual(core.merge_tags(['Fanworks', 'Explicit'], chosen, PREFS),
-                         ['Fanworks', 'Explicit', 'Fanfiction', 'Dramione', 'Rated E', 'Long Fic', 'Modern Fic'])
+                         ['Fanworks', 'Explicit', 'Fanfiction', 'Dramione', 'Rated E', 'Novel', 'Modern Fic'])
 
     def test_replaces_within_family_and_is_idempotent(self):
-        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Long Fic', 'era': 'Modern Fic'}
-        before = ['Explicit', 'Fanfiction', 'dramione', 'Rated M', 'Short Fic', 'Modern Fic', 'Drarry']
+        chosen = {'type': 'Fanfiction', 'ship': 'Dramione', 'rating': 'Rated E', 'length': 'Novel', 'era': 'Modern Fic'}
+        before = ['Explicit', 'Fanfiction', 'dramione', 'Rated M', 'Short', 'Modern Fic', 'Drarry']
         after = core.merge_tags(before, chosen, PREFS)
-        self.assertEqual(after, ['Explicit', 'Fanfiction', 'dramione', 'Modern Fic', 'Drarry', 'Rated E', 'Long Fic'])
+        self.assertEqual(after, ['Explicit', 'Fanfiction', 'dramione', 'Modern Fic', 'Drarry', 'Rated E', 'Novel'])
         self.assertEqual(core.merge_tags(after, chosen, PREFS), after)
 
     def test_empty_choice_changes_nothing(self):
         chosen = {'type': '', 'ship': '', 'rating': '', 'length': '', 'era': ''}
-        self.assertEqual(core.merge_tags(['Rated M', 'Short Fic'], chosen, PREFS), ['Rated M', 'Short Fic'])
+        self.assertEqual(core.merge_tags(['Rated M', 'Short'], chosen, PREFS), ['Rated M', 'Short'])
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 
 A Calibre plugin that automatically tags fanfiction (AO3, FanFiction.net, Wattpad) with ship, rating, length and era, based on the EPUB's metadata. It can also import a folder of freshly downloaded EPUBs and tag them in the same go.
 
-Version 1.3.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
+Version 1.4.0. Written for and tested with Calibre 9.19.0 on Windows 11. The interface is in French.
 
 This is a personal tool, shared as is: the tags and thresholds are the ones I use in my own library. Feel free to use or adapt it, but expect no support.
 
@@ -12,13 +12,13 @@ Select books, click **Fanfic Tagger**, and a preview window shows the tags propo
 
 | Family | Tags | Rule |
 |---|---|---|
-| Type | `Fanfiction`, `Book` | AO3, FanFiction.net, Wattpad, or a publisher that is another fanfiction archive (LiveJournal, Granger Enchanted, harrypotterfanfiction.com, Internet Archive) → `Fanfiction`; anything else → `Book` (and nothing more) |
+| Type | `Fanfiction`, `Ebook` | AO3, FanFiction.net, Wattpad, or a publisher that is another fanfiction archive (LiveJournal, Granger Enchanted, harrypotterfanfiction.com, Internet Archive) → `Fanfiction`; anything else → `Ebook` (a published book: type and length only). The former `Book` is renamed `Ebook` |
 | Ship | `Dramione`, `Tomione`… | The fic's relationships, matched against a configurable list |
 | Rating | `Rated E`, `Rated M`, `Rated T`, `Rated G`, `Not Rated` | The site's rating |
-| Length | `One Shot`, `Short Fic`, `Long Fic`, `Huge Fic` | One chapter → `One Shot`; up to 50,000 words → short; up to 250,000 → long; above → huge |
+| Length | `One Shot`, `Short`, `Novel`, `Epic` | One chapter → `One Shot` (fanfics only); up to 50,000 words → `Short`; up to 250,000 → `Novel`; above → `Epic`. The same words for fanfics and books. The former `Short Fic`, `Long Fic`, `Huge Fic` are renamed |
 | Era | `Very Old Fic`, `Old Fic`, `Contemporary Fic`, `Modern Fic` | Year of first publication: before 2010, before 2015, before 2020, 2020 and later |
 
-Tags are added next to the ones the book already has. The site's own tags (`Explicit`, `Mature`…) are never removed. Running the plugin again on a book only replaces its own earlier tag within a family, for example `Short Fic` by `Long Fic` once a fic has grown.
+Tags are added next to the ones the book already has. The site's own tags (`Explicit`, `Mature`…) are never removed. Running the plugin again on a book only replaces its own earlier tag within a family, for example `Short` by `Novel` once a fic has grown.
 
 A default publisher can be set for books: a book tagged `Book` that has no publisher gets it, and an existing publisher is never replaced. The setting is empty by default, which leaves publishers alone.
 
@@ -28,7 +28,7 @@ Three optional custom columns are filled at the same time as the tags, and shown
 
 | Setting (in `fanfic_tagger.json`) | Default | Calibre type | Content |
 |---|---|---|---|
-| `words_column` | `#words` | Integers or floating point numbers | Exact word count, as given by the book's front page. An estimated count is never written. |
+| `words_column` | `#words` | Integers or floating point numbers | Word count. A fanfic's front page gives it, and it is never replaced by a count. A book, or a fanfic whose front page gives none, has its text counted (see below). |
 | `chapters_column` | `#chapters` | Integers | Number of published chapters |
 | `complete_column` | `#complete` | Yes/No | Yes: the fic is finished. No: in progress (AO3 `3/10` or `3/?`, FanFiction.net "ongoing", FanFicFare "In-Progress") |
 
@@ -36,21 +36,56 @@ A column is written only when the book gives the value, and only if it differs f
 
 There is no column for the planned number of chapters: AO3 alone gives it, and `#complete` answers the question it was for.
 
+## Word count of the text
+
+A book has no front page with a word count, so its text is counted, by the method of the **Count Pages** plugin with its ICU option: the body text of each file of the book, counted by Calibre's word breaker in the book's language. On the library it was written for, 58 books out of 61 get exactly the count Count Pages had written. The language is the book's language in Calibre, failing that the EPUB's, and only then Calibre's interface language, which the preview then points out ("compté avec la langue par défaut"). Only an empty `#words` is ever filled.
+
+## Spelling variants of the tags
+
+The tags of the sites stay as they are, with one exception: the spellings of one and the same tag, where nothing is lost (`Draco M.`, `dracomalfoy` → `Draco Malfoy`; `DualPOV` → `Dual POV`). Rules, all set in the settings (tab **Variantes**):
+
+| Rule | Example |
+|---|---|
+| Alias table, one reference per line: `Reference = variant \| variant` (a variant holding `\|` is written between double quotes) | `slowburn` → `Slow Burn` |
+| Mentions: any form, before or after the name, become `Name (mentioned)` (characters and relations) | `Mentioned Dobby (Harry Potter)` → `Dobby (mentioned)` |
+| Past relationships become `A/B (past)`, the names in their usual order in the library | `Past Draco Malfoy/Astoria Greengrass` → `Astoria Greengrass/Draco Malfoy (past)` |
+| Precisions removed from a character's name: the fandoms listed in the settings, and the site's ` - Character`; a list of exceptions keeps a precision | `Crookshanks (Harry Potter)` → `Crookshanks` |
+| A qualifier before a first name gets the full name; acronyms listed in the settings stay in capitals | `ooc draco` → `OOC Draco Malfoy` |
+| Each name of a relation goes through the alias table | `Ron/Hermione` → `Ron Weasley/Hermione Granger` |
+| A relation's names in their usual order in the library (on by default, can be turned off) | `Draco Malfoy/Hermione Granger` → `Hermione Granger/Draco Malfoy` |
+
+The plugin's own ship labels (`Draco / OC`) are never rewritten. A `/` (romance on AO3) never becomes a `&` (friendship), and neighbouring tags (`Rivals to Lovers`, `Enemies to Lovers`) are never merged. Fandoms, relations and the site's rating are not replaced.
+
+The rules apply when books are tagged (column **Remplacements** of the preview) and again whenever a book's tags change, after a FanFicFare update or "Download metadata": without a window, with a line in the status bar and in a journal (**Journal des remplacements…** in the menu). This can be turned off in the settings.
+
+A new tag that no rule rewrote but that looks like a tag already in the library is offered for a merge, in a **Tags proches** tab of the preview: the same tag written otherwise (plural, hyphen, article, accent, a final "?"), one of the forms of an AO3 tag `A | B`, or a typo in one word (*Mutual Pinning* → *Mutual Pining*, *Gryffondor* → *Gryffindor*; not *Branding* / *Breeding*). Each tag stays as it is unless a close tag is chosen in **Proche de**. A merge goes to the alias table, so that the same variant is rewritten by itself next time; a tag kept is not offered again. Never across `/` and `&`, never for the plugin's ship labels, and characters and relations only by their spelling. The library pass has the same tab, for the rare tags (on 1 or 2 books) close to a more used one, such as those of a book added without the plugin.
+
+## Applying the rules to the whole library
+
+**Appliquer les règles à toute la bibliothèque…** in the menu goes over every book: spelling variants, `Book` → `Ebook`, word count and length of the books, categories renamed (after a change of their name in the settings), created (`Mentionnés`, `Ex`, `Amitiés`, with their icons) and tags moved. A preview lists every book and every move first; unticked books are left alone. The categories tab also proposes a category for every tag in no category (one left in none on purpose there is never proposed again), and takes out of `Mentionnés`, `Ex` and `Amitiés` what was filed there by mistake. A last tab, shown only when it has something, lists the tags filed elsewhere that look like authors' notes to the reader ("Other Character Tags to Be Added", "I'm not listing them all lol"): none is moved unless ticked, and the doubtful ones (a warning in a chatty tone) are marked. Before writing, a safety copy is made in `%APPDATA%\calibre\plugins\fanfic_tagger_backups` (the database, the categories and their icons, the plugin's settings; the last 3 are kept). The report is kept in the journal.
+
 ## Tag categories
 
 Calibre's user categories (the groups of the Tag browser) are kept up to date as books are tagged. After the preview, the tags of the tagged books that are in no category are listed in a second window, each with a proposed category; checked rows are added to their category when **Ranger** is clicked. Unchecked rows are remembered as left out on purpose and are not proposed again; **Plus tard** changes nothing.
 
-A category is proposed only if it already exists in the library: the plugin never creates one. The proposal comes, in this order, from:
+The window also lists the moves the rules call for: a cited character or relation goes to `Mentionnés`, a past romance to `Ex` (a past friendship stays with the friendships), a friendship (a relation of characters written with `&`, AO3's mark of a friendship, where `/` marks a romance) to `Amitiés`, out of `Featuring`, `Relations` and `Caractérisation`. Eight categories are created when needed, with their icons: `Mentionnés`, `Ex`, `Amitiés`, and `Références` (works, myths, artists and other fandoms the fic cites or is inspired by), `Lore` (the wizarding world: spells, potions, objects, creatures, institutions, its society; its places go to `Setting`), `Thèmes` (what the story is about: healing, memory loss, pregnancy, politics…), `Format` (letters, texting, songfic, art, translation, flashbacks…), `Fests & crédits` (how the fic came to be: fests, challenges, exchanges, prompts, gifts, art and beta credits, permissions; taken out of any other category its words had sent it to); any other category is proposed only if it already exists in the library. The names of the categories the plugin files tags in are a setting (tab **Catégories**). The proposal comes, in this order, from:
 
 | Source | Category |
 |---|---|
 | The user's own rules (settings: `pattern = Category`, regular expressions) | as written |
+| A mention, a past relationship, a friendship | `Mentionnés`, `Ex`, `Amitiés` |
+| Built-in rules for references, magic, themes, form; places and holidays | `Références`, `Lore`, `Thèmes`, `Format`, `Fests & crédits`; `Setting` |
+| An author's note to the reader, whatever the AO3 field it was written in | `Notes d'auteur` |
 | The plugin's own tags | `Type`, `Ship`, `Audience`, `Longueur`, `Ancienneté` |
 | A spelling variant of a tag already in a category ("Hogwarts Eighth Year" for "Hogwarts 8th Year") | the same category |
-| The AO3 preface field of the tag | Characters → `Featuring`, Relationships → `Relations`, Fandoms → `Univers`, Archive Warnings → `Trigger Warnings`, Rating, Category, Series, Collections → `AO3` |
-| Built-in rules for free tags | `Caractérisation` (a qualifier and a character: "Bisexual Theodore Nott"), `Relations`, `POV`, `Trigger Warnings`, `Notes d'auteur` (chatty tags: "so much angst you guys"), `Smut`, `Ending`, `Setting`, `Atmosphère`, `Trope` |
+| The AO3 preface field of the tag | Characters → `Featuring`, Relationships → `Relations`, Fandoms → `Univers`, Archive Warnings → `TW`, Rating, Category, Series, Collections → `AO3` |
+| Built-in rules for free tags | `Caractérisation` (a qualifier and a character: "Bisexual Theodore Nott"), `Relations`, `POV`, `TW`, `Notes d'auteur` (chatty tags: "so much angst you guys"), `Spice`, `Ending`, `Setting`, `Atmosphère`, `Trope` |
 
 The left-out tags are stored in the library's preferences (`fanfic_tagger_left_out_tags`). The step can be turned off in the settings.
+
+## Published vocabulary
+
+`fanfic_tagger.json` also carries, under `vocabulary`, the plugin's own tags (types, ratings, lengths with their thresholds, eras with their years) and the names of its categories, so that other programs read them instead of copying them.
 
 ## Where the information comes from
 
@@ -97,19 +132,22 @@ Alternatively, load `FanficTagger.zip` through Preferences → Plugins → Load 
 
 ## Settings
 
-Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count, chapters and "complete" columns, default publisher, tag categories (on/off and own rules), length thresholds, ships.
+Preferences → Plugins → Fanfic Tagger → Customize, or **Configurer…** in the button's menu: import folder, recycle bin, word count, chapters and "complete" columns, default publisher, length thresholds (**Général**); ships (**Ships**); spelling variants, precisions and automatic rules (**Variantes**); categories' names, filing on/off and own rules (**Catégories**).
 
 ## Development
 
-- `core.py`: reading the EPUB and the tagging rules. Pure Python, no Calibre import.
-- `ui.py`: toolbar button, preview window, folder import.
-- `config.py`: settings.
-- `tools/build_zip.py`, `tools/make_icon.py`: build the plugin zip and the icon.
+- `core.py`: reading the EPUB, the tagging rules and the categories' proposals. Pure Python, no Calibre import.
+- `rules.py`: the spelling rules of the tags. `library_pass.py`: the plan of a whole-library pass. Pure Python.
+- `wordcount.py`: word count of a book's text (Count Pages' method).
+- `ui.py`: toolbar button, tagging, whole-library pass, automatic rules, folder import. `dialogs.py`: the windows.
+- `library.py`: user categories, icons, safety copy, journal. `config.py`: settings.
+- `tools/build_zip.py`, `tools/make_icon.py`, `tools/make_category_icons.py`: build the plugin zip and the icons.
 
 Tests:
 
 ```
 "C:\Program Files\Calibre2\calibre-debug.exe" -e tests\test_core.py
+"C:\Program Files\Calibre2\calibre-debug.exe" -e tests\test_rules.py
 ```
 
 ## License

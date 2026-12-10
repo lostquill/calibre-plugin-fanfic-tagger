@@ -5,9 +5,12 @@ import os
 
 from calibre.gui2 import choose_dir
 from calibre.utils.config import JSONConfig
-from qt.core import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QWidget
+from qt.core import (
+    QCheckBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+    QTabWidget, QVBoxLayout, QWidget,
+)
 
-from calibre_plugins.fanfic_tagger import core
+from calibre_plugins.fanfic_tagger import core, rules
 
 prefs = JSONConfig('plugins/fanfic_tagger')
 prefs.defaults['import_folder'] = ''       # empty = "epub" folder next to the library
@@ -15,21 +18,55 @@ prefs.defaults['recycle'] = True           # after import, send the added EPUBs 
 prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
 prefs.defaults['chapters_column'] = '#chapters'  # custom column (integer) for the published chapters
 prefs.defaults['complete_column'] = '#complete'  # custom column (yes/no): is the fic finished?
-prefs.defaults['default_publisher'] = ''   # for a "Book" that has no publisher ('' = leave it empty)
+prefs.defaults['default_publisher'] = ''   # for a book that has no publisher ('' = leave it empty)
 prefs.defaults['categorize'] = True        # after tagging, propose a category for the tags that are in none
 prefs.defaults['category_rules'] = (        # the user's own rules, before the built-in ones
     '# Une règle par ligne : motif = Catégorie. Le motif est une expression régulière, sans tenir compte des majuscules.\n'
     '# Exemple : ^Hogwarts \\w+ Year$ = Setting\n')
+prefs.defaults['aliases'] = rules.DEFAULT_ALIASES            # spelling variants -> reference form
+prefs.defaults['fandom_precisions'] = rules.DEFAULT_FANDOM_PRECISIONS  # removed from the characters' names
+prefs.defaults['fandom_everywhere'] = rules.DEFAULT_FANDOM_EVERYWHERE  # removed from every tag
+prefs.defaults['fandom_exceptions'] = rules.DEFAULT_FANDOM_EXCEPTIONS  # characters whose precision is kept
+prefs.defaults['acronyms'] = rules.DEFAULT_ACRONYMS  # kept in capitals in a respelled qualifier
+prefs.defaults['title_case'] = True        # a capital at each word of every tag
+prefs.defaults['case_exceptions'] = rules.DEFAULT_CASE_EXCEPTIONS  # spellings the capitals rule leaves alone
+prefs.defaults['reorder_relations'] = True  # write a relation's names in their usual order in the library
+prefs.defaults['auto_rules'] = True        # apply the spelling rules whenever a book's tags change
+prefs.defaults['category_names'] = {}      # {role: name}, completed by core.DEFAULT_CATEGORY_NAMES
+# the names the categories have in Calibre: when a setting differs, the library pass renames them
+prefs.defaults['category_names_applied'] = dict(core.FORMER_CATEGORY_NAMES)
 for key, value in core.DEFAULT_PREFS.items():
     prefs.defaults[key] = value
-# other programs read the column names in fanfic_tagger.json: write them there even if never changed
-for key in ('words_column', 'chapters_column', 'complete_column'):
-    if key not in prefs:
-        prefs[key] = prefs.defaults[key]
+
+
+def category_names():
+    return core.category_names(prefs['category_names'])
+
+
+def publish():
+    '''Writes what other programs read in fanfic_tagger.json, even if never changed: the column
+    names, and the plugin's vocabulary with the thresholds that decide it.'''
+    for key in ('words_column', 'chapters_column', 'complete_column'):
+        if key not in prefs:
+            prefs[key] = prefs.defaults[key]
+    vocabulary = core.vocabulary(core_prefs(), category_names())
+    if prefs.get('vocabulary') != vocabulary:
+        prefs['vocabulary'] = vocabulary
 
 
 def core_prefs():
     return {key: prefs[key] for key in core.DEFAULT_PREFS}
+
+
+def tag_rules(characters=(), relation_counts=None):
+    '''The spelling rules as set (rules.TagRules).'''
+    return rules.TagRules(prefs['aliases'], characters, prefs['fandom_precisions'], prefs['fandom_exceptions'],
+                          relation_counts, prefs['reorder_relations'], core.FORMER_TAGS, prefs['acronyms'],
+                          [label for label, _ in core.parse_ships(prefs['ships'])], prefs['title_case'],
+                          prefs['case_exceptions'], prefs['fandom_everywhere'])
+
+
+publish()
 
 
 def import_folder(library_path):
@@ -39,66 +76,161 @@ def import_folder(library_path):
     return os.path.join(os.path.dirname(os.path.normpath(library_path)), 'epub')
 
 
+def text_box(text, height=120):
+    box = QPlainTextEdit(text)
+    box.setMinimumHeight(height)
+    return box
+
+
+def note(text):
+    label = QLabel(text)
+    label.setWordWrap(True)
+    return label
+
+
 class ConfigWidget(QWidget):
 
     def __init__(self):
         QWidget.__init__(self)
-        f = QFormLayout(self)
+        tabs = QTabWidget(self)
+        QVBoxLayout(self).addWidget(tabs)
+        tabs.addTab(self.general_tab(), 'Général')
+        tabs.addTab(self.ships_tab(), 'Ships')
+        tabs.addTab(self.spelling_tab(), 'Variantes')
+        tabs.addTab(self.categories_tab(), 'Catégories')
+        self.setMinimumSize(760, 620)
 
-        self.folder = QLineEdit(prefs['import_folder'], self)
+    def general_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.folder = QLineEdit(prefs['import_folder'])
         self.folder.setPlaceholderText('vide : dossier « epub » à côté de la bibliothèque')
         self.folder.setMinimumWidth(380)
-        b = QPushButton('Parcourir…', self)
+        b = QPushButton('Parcourir…')
         b.clicked.connect(self.browse)
         h = QHBoxLayout()
         h.addWidget(self.folder)
         h.addWidget(b)
         f.addRow('Dossier à importer :', h)
 
-        self.recycle = QCheckBox('Après l\'import, envoyer à la corbeille les EPUB ajoutés', self)
+        self.recycle = QCheckBox('Après l\'import, envoyer à la corbeille les EPUB ajoutés')
         self.recycle.setChecked(prefs['recycle'])
         f.addRow('', self.recycle)
 
-        self.words_column = QLineEdit(prefs['words_column'], self)
+        self.words_column = QLineEdit(prefs['words_column'])
         self.words_column.setToolTip('Nom de recherche de la colonne personnalisée à remplir avec le nombre de mots. Vide : aucune.')
         f.addRow('Colonne du nombre de mots :', self.words_column)
-
-        self.chapters_column = QLineEdit(prefs['chapters_column'], self)
+        self.chapters_column = QLineEdit(prefs['chapters_column'])
         self.chapters_column.setToolTip('Colonne personnalisée (nombre entier) des chapitres publiés. Vide : aucune.')
         f.addRow('Colonne du nombre de chapitres :', self.chapters_column)
-
-        self.complete_column = QLineEdit(prefs['complete_column'], self)
+        self.complete_column = QLineEdit(prefs['complete_column'])
         self.complete_column.setToolTip('Colonne personnalisée (oui/non) : la fic est-elle terminée ? Vide : aucune.')
         f.addRow('Colonne « fic terminée » :', self.complete_column)
 
-        self.default_publisher = QLineEdit(prefs['default_publisher'], self)
+        self.default_publisher = QLineEdit(prefs['default_publisher'])
         self.default_publisher.setPlaceholderText('vide : ne rien remplir')
-        self.default_publisher.setToolTip("Donné aux livres étiquetés « Book » qui n'ont pas d'éditeur. Un éditeur existant n'est jamais remplacé.")
+        self.default_publisher.setToolTip(f"Donné aux livres étiquetés « {core.TYPE_BOOK} » qui n'ont pas d'éditeur. "
+                                          'Un éditeur existant n\'est jamais remplacé.')
         f.addRow('Éditeur par défaut (livres) :', self.default_publisher)
-
-        self.categorize = QCheckBox('Après l\'étiquetage, proposer une catégorie aux tags qui ne sont dans aucune', self)
-        self.categorize.setChecked(prefs['categorize'])
-        f.addRow('Catégories :', self.categorize)
-        f.addRow(QLabel('Règles de rangement personnelles, appliquées avant les règles intégrées : '
-                        '<b>motif = Catégorie</b> (expression régulière). La catégorie doit exister dans Calibre.'))
-        self.category_rules = QPlainTextEdit(prefs['category_rules'], self)
-        self.category_rules.setMinimumHeight(90)
-        f.addRow(self.category_rules)
 
         self.short_max = self.threshold(prefs['short_max'])
         f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
         self.long_max = self.threshold(prefs['long_max'])
         f.addRow(f'« {core.LENGTH_LONG} » jusqu\'à (au-delà : « {core.LENGTH_HUGE} ») :', self.long_max)
+        return w
 
-        f.addRow(QLabel('Ships, un par ligne : <b>Étiquette = Personnage / Personnage</b>. '
-                        'L\'ordre des lignes est l\'ordre de priorité quand une fic en contient plusieurs. '
-                        '« | » sépare les variantes d\'un nom.'))
-        self.ships = QPlainTextEdit(prefs['ships'], self)
-        self.ships.setMinimumSize(560, 260)
-        f.addRow(self.ships)
+    def ships_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(note('Ships, un par ligne : <b>Étiquette = Personnage / Personnage</b>. '
+                         'L\'ordre des lignes est l\'ordre de priorité quand une fic en contient plusieurs. '
+                         '« | » sépare les variantes d\'un nom.'))
+        self.ships = text_box(prefs['ships'], 260)
+        v.addWidget(self.ships)
+        return w
+
+    def spelling_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(note('Variantes d\'écriture, une forme de référence par ligne : <b>Référence = variante | variante</b>. '
+                         'Chaque variante est remplacée par sa référence dans les tags des livres. Une variante qui '
+                         'contient elle-même « | » s\'écrit entre guillemets. Seules les écritures d\'un même tag '
+                         'se remplacent : ni « / » contre « & », ni deux tags voisins.'))
+        self.aliases = text_box(prefs['aliases'], 220)
+        v.addWidget(self.aliases)
+        g = QGridLayout()
+        g.addWidget(note('Précisions retirées des noms de personnages, une par ligne (<i>Nagini (Harry Potter)</i> → '
+                         '<i>Nagini</i>). Le suffixe « - Character » est toujours retiré.'), 0, 0)
+        g.addWidget(note('Exceptions : personnages qui gardent leur précision (deux univers, un même nom, ou un nom '
+                         'qui seul serait un mot courant), écrits en entier.'), 0, 1)
+        self.precisions = text_box(prefs['fandom_precisions'], 80)
+        self.exceptions = text_box(prefs['fandom_exceptions'], 80)
+        g.addWidget(self.precisions, 1, 0)
+        g.addWidget(self.exceptions, 1, 1)
+        v.addLayout(g)
+        self.everywhere = QLineEdit(prefs['fandom_everywhere'].strip().replace('\n', ' | '))
+        self.everywhere.setToolTip('Fandoms dont la précision est retirée de tous les tags, pas seulement des '
+                                   'personnages (« Occlumency (Harry Potter) » → « Occlumency »), séparés par « | ». '
+                                   'Les exceptions ci-dessus gardent la leur.')
+        h = QHBoxLayout()
+        h.addWidget(QLabel('Retirée de tous les tags :'))
+        h.addWidget(self.everywhere)
+        v.addLayout(h)
+        self.acronyms = QLineEdit(prefs['acronyms'])
+        self.acronyms.setToolTip('Sigles gardés en capitales quand un qualificatif est réécrit '
+                                 '(« ooc draco » → « OOC Draco Malfoy »), séparés par des virgules.')
+        h = QHBoxLayout()
+        h.addWidget(QLabel('Sigles :'))
+        h.addWidget(self.acronyms)
+        v.addLayout(h)
+        self.title_case = QCheckBox('Une majuscule à chaque mot de chaque tag (« slow burn » → « Slow Burn »). '
+                                    'Les majuscules sont seulement ajoutées, jamais retirées : un tag d\'AO3 déjà '
+                                    'écrit avec les siennes ne change pas.')
+        self.title_case.setChecked(prefs['title_case'])
+        v.addWidget(self.title_case)
+        self.case_exceptions = QLineEdit(prefs['case_exceptions'].strip().replace('\n', ' | '))
+        self.case_exceptions.setToolTip('Tags que la règle des majuscules ne touche jamais, séparés par « | » '
+                                        '(tags d\'AO3 écrits exprès avec une minuscule, comme « Dom/sub »).')
+        h2 = QHBoxLayout()
+        h2.addWidget(QLabel('Écritures gardées telles quelles :'))
+        h2.addWidget(self.case_exceptions)
+        v.addLayout(h2)
+        self.reorder = QCheckBox('Écrire les noms d\'une relation dans leur ordre habituel dans la bibliothèque '
+                                 '(Draco Malfoy/Hermione Granger → Hermione Granger/Draco Malfoy)')
+        self.reorder.setChecked(prefs['reorder_relations'])
+        v.addWidget(self.reorder)
+        self.auto_rules = QCheckBox('Réappliquer ces règles dès que les tags d\'un livre changent '
+                                    '(FanFicFare, « Télécharger les métadonnées »…)')
+        self.auto_rules.setChecked(prefs['auto_rules'])
+        v.addWidget(self.auto_rules)
+        return w
+
+    def categories_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.categorize = QCheckBox('Après l\'étiquetage, proposer une catégorie aux tags qui ne sont dans aucune')
+        self.categorize.setChecked(prefs['categorize'])
+        v.addWidget(self.categorize)
+        v.addWidget(note('Noms des catégories de Calibre où le plugin range les tags. Après un changement, '
+                         '« Appliquer les règles à toute la bibliothèque » renomme la catégorie dans Calibre.'))
+        g = QGridLayout()
+        names = category_names()
+        self.names = {}
+        for i, role in enumerate(core.DEFAULT_CATEGORY_NAMES):
+            edit = QLineEdit(names[role])
+            edit.setPlaceholderText(core.DEFAULT_CATEGORY_NAMES[role])
+            self.names[role] = edit
+            g.addWidget(QLabel(core.CATEGORY_ROLE_LABELS[role] + ' :'), i // 2, (i % 2) * 2)
+            g.addWidget(edit, i // 2, (i % 2) * 2 + 1)
+        v.addLayout(g)
+        v.addWidget(note('Règles de rangement personnelles, appliquées avant les règles intégrées : '
+                         '<b>motif = Catégorie</b> (expression régulière). La catégorie doit exister dans Calibre.'))
+        self.category_rules = text_box(prefs['category_rules'], 90)
+        v.addWidget(self.category_rules)
+        return w
 
     def threshold(self, value):
-        s = QSpinBox(self)
+        s = QSpinBox()
         s.setRange(1000, 10000000)
         s.setSingleStep(10000)
         s.setSuffix(' mots')
@@ -122,3 +254,15 @@ class ConfigWidget(QWidget):
         prefs['short_max'] = self.short_max.value()
         prefs['long_max'] = max(self.long_max.value(), self.short_max.value())
         prefs['ships'] = self.ships.toPlainText().strip() + '\n'
+        prefs['aliases'] = self.aliases.toPlainText().strip() + '\n'
+        prefs['fandom_precisions'] = self.precisions.toPlainText().strip() + '\n'
+        prefs['fandom_exceptions'] = self.exceptions.toPlainText().strip() + '\n'
+        prefs['fandom_everywhere'] = '\n'.join(x.strip() for x in self.everywhere.text().split('|') if x.strip()) + '\n'
+        prefs['acronyms'] = self.acronyms.text().strip()
+        prefs['title_case'] = self.title_case.isChecked()
+        prefs['case_exceptions'] = '\n'.join(x.strip() for x in self.case_exceptions.text().split('|') if x.strip()) + '\n'
+        prefs['reorder_relations'] = self.reorder.isChecked()
+        prefs['auto_rules'] = self.auto_rules.isChecked()
+        prefs['category_names'] = {role: edit.text().strip() or core.DEFAULT_CATEGORY_NAMES[role]
+                                   for role, edit in self.names.items()}
+        publish()

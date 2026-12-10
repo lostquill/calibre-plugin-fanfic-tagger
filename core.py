@@ -33,11 +33,19 @@ Spuffy = Spike / Buffy Summers
 Wenvier = Wednesday Addams / Xavier Thorpe
 '''
 
-TYPE_FANFIC, TYPE_BOOK = 'Fanfiction', 'Book'
+TYPE_FANFIC, TYPE_BOOK = 'Fanfiction', 'Ebook'
 TYPES = [TYPE_FANFIC, TYPE_BOOK]
+# former names of the plugin's own tags, renamed wherever they are found
+FORMER_TYPES = {'Book': TYPE_BOOK}
+FORMER_LENGTHS = {'Short Fic': 'Short', 'Long Fic': 'Novel', 'Huge Fic': 'Epic'}
+FORMER_TAGS = dict(FORMER_TYPES, **FORMER_LENGTHS)
 RATINGS = ['Rated E', 'Rated M', 'Rated T', 'Rated G', 'Not Rated']
 ERAS = ['Very Old Fic', 'Old Fic', 'Contemporary Fic', 'Modern Fic']
-LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE = 'One Shot', 'Short Fic', 'Long Fic', 'Huge Fic'
+# (the same words for fanfics and books)
+LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE = 'One Shot', 'Short', 'Novel', 'Epic'
+LENGTHS = [LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE]
+# first year of each era after the first one
+ERA_STARTS = (2010, 2015, 2020)
 
 # rating as written by the site (lower case) -> tag
 SITE_RATINGS = {
@@ -318,16 +326,6 @@ def read_ao3_html(path):
             'url': url, 'published': published}
 
 
-def count_words(path):
-    '''Approximate word count of the whole book (when the site does not give it).'''
-    total = 0
-    with zipfile.ZipFile(path) as z:
-        opf_name, opf = _opf(z)
-        for p in _pages(z, opf_name, opf):
-            total += len(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", _text(_read(z, p))))
-    return total
-
-
 # ---------------------------------------------------------------- ships
 
 def _name(s):
@@ -395,6 +393,11 @@ def source_from_publisher(publisher):
     return next((s for s, patterns in FANFIC_SOURCES.items() if any(x in p for x in patterns)), None)
 
 
+def book_length_tag(words, prefs):
+    '''Length of a book (not a fanfic): from its words alone, never "One Shot".'''
+    return length_tag(words, None, None, prefs) if words else ''
+
+
 def missing_publisher(publisher, book_type, default):
     '''Publisher to give to the book, or '' to leave it alone. Only a "Book" without any
     publisher gets the default one.'''
@@ -416,7 +419,7 @@ def length_tag(words, chapters, chapters_planned, prefs):
 def era_tag(year):
     if not year:
         return ''
-    return ERAS[0] if year < 2010 else ERAS[1] if year < 2015 else ERAS[2] if year < 2020 else ERAS[3]
+    return ERAS[sum(year >= start for start in ERA_STARTS)]
 
 
 def compute_tags(info, existing, prefs):
@@ -434,8 +437,16 @@ def compute_tags(info, existing, prefs):
     r['source'] = source
     r['type'] = TYPE_FANFIC if source else TYPE_BOOK
     if not source:
-        # a book: only "Book" is proposed
-        r.update(ship='', rating='', length='', era='', words=None, year=None, relationships=[])
+        # a book: its type and its length, from the words of its text (never ship, rating nor era)
+        words = existing.get('words') or None
+        # (a book's count, in the column or counted now, is the count of its text: the reference)
+        r.update(ship='', rating='', era='', year=None, relationships=[], words=words,
+                 words_exact=bool(words), length=book_length_tag(words, prefs))
+        if existing.get('words_counted'):
+            r['notes'].append('mots comptés dans le texte')
+        if not r['length']:
+            r['doubts'].add('length')
+            r['notes'].append('nombre de mots inconnu')
         return r
 
     # ship
@@ -472,18 +483,18 @@ def compute_tags(info, existing, prefs):
     r['chapters'], r['complete'] = info['chapters'], info['complete']
 
     # length
+    # the front page's count is the reference; failing it, the column; failing both, the text counted
     words = info['words']
-    r['words_exact'] = bool(words)
+    r['words_exact'] = bool(words) or bool(existing.get('words_counted'))
     if not words:
         words = existing.get('words') or None
     r['words'] = words
     r['length'] = length_tag(words, info['chapters'], info['chapters_planned'], prefs)
+    if existing.get('words_counted') and not info['words']:
+        r['notes'].append('mots comptés dans le texte')
     if not r['length']:
         r['doubts'].add('length')
         r['notes'].append('nombre de mots inconnu')
-    elif not r['words_exact'] and r['length'] != LENGTH_ONESHOT:
-        r['doubts'].add('length')
-        r['notes'].append('nombre de mots estimé')
 
     # era
     year = info['year']
@@ -520,8 +531,7 @@ def merge_tags(existing, chosen, prefs):
     Within a family (type, rating, length, era) the chosen tag replaces the plugin's previous
     one; the site's own tags (Explicit, Mature...) are never removed.'''
     families = {
-        'type': TYPES, 'rating': RATINGS, 'era': ERAS,
-        'length': [LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE],
+        'type': TYPES + list(FORMER_TYPES), 'rating': RATINGS, 'era': ERAS, 'length': LENGTHS + list(FORMER_LENGTHS),
     }
     to_remove = set()
     for family, labels in families.items():
@@ -541,11 +551,67 @@ def merge_tags(existing, chosen, prefs):
 # Calibre's user categories (Tag browser): the tags of the tagged books that are in none of them
 # get a proposed category. Nothing is created: a category missing from the library is never proposed.
 
-CAT_CHARACTERS, CAT_TRAITS, CAT_RELATIONS = 'Featuring', 'Caractérisation', 'Relations'
-CAT_TROPE, CAT_SMUT, CAT_MOOD, CAT_WARNINGS = 'Trope', 'Smut', 'Atmosphère', 'Trigger Warnings'
-CAT_SETTING, CAT_POV, CAT_ENDING, CAT_NOTES = 'Setting', 'POV', 'Ending', "Notes d'auteur"
-CAT_UNIVERSE, CAT_AO3, CAT_SAFE = 'Univers', 'AO3', 'Safe Space'
-CAT_SHIP, CAT_AUDIENCE, CAT_LENGTH, CAT_ERA, CAT_TYPE = 'Ship', 'Audience', 'Longueur', 'Ancienneté', 'Type'
+# Roles of the categories the plugin files tags in. The name of each category in Calibre is a setting
+# (category_names): renaming a category in Calibre needs no change to the code.
+CAT_CHARACTERS, CAT_TRAITS, CAT_RELATIONS, CAT_MENTIONED, CAT_PAST = 'characters', 'traits', 'relations', 'mentioned', 'past'
+CAT_FRIENDSHIP = 'friendship'
+CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS = 'references', 'magic', 'themes', 'format', 'credits'
+# the categories the plugin creates when it files a first tag in them (the others must exist)
+CREATED_ROLES = (CAT_MENTIONED, CAT_PAST, CAT_FRIENDSHIP, CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS)
+CAT_TROPE, CAT_SPICE, CAT_MOOD, CAT_WARNINGS = 'trope', 'spice', 'mood', 'warnings'
+CAT_SETTING, CAT_POV, CAT_ENDING, CAT_NOTES = 'setting', 'pov', 'ending', 'notes'
+CAT_UNIVERSE, CAT_AO3, CAT_SAFE = 'universe', 'ao3', 'safe'
+CAT_SHIP, CAT_AUDIENCE, CAT_LENGTH, CAT_ERA, CAT_TYPE = 'ship', 'audience', 'length', 'era', 'type'
+
+DEFAULT_CATEGORY_NAMES = {
+    CAT_CHARACTERS: 'Featuring', CAT_MENTIONED: 'Mentionnés', CAT_TRAITS: 'Caractérisation', CAT_RELATIONS: 'Relations',
+    CAT_PAST: 'Ex', CAT_FRIENDSHIP: 'Amitiés', CAT_REFERENCES: 'Références', CAT_MAGIC: 'Lore',
+    CAT_THEMES: 'Thèmes', CAT_FORMAT: 'Format', CAT_CREDITS: 'Fests & crédits', CAT_TROPE: 'Trope', CAT_SPICE: 'Spice', CAT_MOOD: 'Atmosphère', CAT_WARNINGS: 'TW',
+    CAT_SAFE: 'Safe Space', CAT_SETTING: 'Setting', CAT_POV: 'POV', CAT_ENDING: 'Ending', CAT_NOTES: "Notes d'auteur",
+    CAT_UNIVERSE: 'Univers', CAT_AO3: 'AO3', CAT_SHIP: 'Ship', CAT_AUDIENCE: 'Audience', CAT_LENGTH: 'Longueur',
+    CAT_ERA: 'Ancienneté', CAT_TYPE: 'Type',
+}
+# what each role was called in Calibre before the names became a setting (version 1.3)
+FORMER_CATEGORY_NAMES = dict(DEFAULT_CATEGORY_NAMES, **{CAT_SPICE: 'Smut', CAT_WARNINGS: 'Trigger Warnings'})
+# the earlier default names of a role: a category still under one of them is renamed, or merged into
+# the category of the current name when both exist
+EARLIER_CATEGORY_NAMES = {CAT_SPICE: ['Smut'], CAT_WARNINGS: ['Trigger Warnings'], CAT_PAST: ['Relations passées'], CAT_MAGIC: ['Magie']}
+# labels of the roles in the settings
+CATEGORY_ROLE_LABELS = {
+    CAT_CHARACTERS: 'Personnages', CAT_MENTIONED: 'Personnages et relations cités', CAT_TRAITS: 'Caractérisation',
+    CAT_RELATIONS: 'Relations amoureuses (« / »)', CAT_PAST: 'Ex (romances terminées)', CAT_FRIENDSHIP: 'Amitiés (« & »), passées comprises',
+    CAT_REFERENCES: 'Références (œuvres, mythes, autres fandoms)', CAT_MAGIC: 'Lore (monde magique : sorts, objets, créatures, institutions, société)',
+    CAT_THEMES: 'Thèmes', CAT_FORMAT: 'Forme du texte',
+    CAT_CREDITS: 'Fests & crédits (comment la fic est née : fests, challenges, prompts, cadeaux, art, bêta)', CAT_TROPE: 'Tropes', CAT_SPICE: 'Scènes de sexe',
+    CAT_MOOD: 'Atmosphère', CAT_WARNINGS: 'Avertissements', CAT_SAFE: 'Ce que la fic ne contient pas',
+    CAT_SETTING: 'Cadre', CAT_POV: 'Point de vue', CAT_ENDING: 'Fin', CAT_NOTES: "Notes d'auteur",
+    CAT_UNIVERSE: 'Univers (fandoms)', CAT_AO3: 'Tags techniques d\'AO3', CAT_SHIP: 'Ship', CAT_AUDIENCE: 'Rating',
+    CAT_LENGTH: 'Longueur', CAT_ERA: 'Époque', CAT_TYPE: 'Type',
+}
+
+
+def category_names(stored):
+    '''{role: category name}, the stored setting completed by the defaults.'''
+    return dict(DEFAULT_CATEGORY_NAMES, **{k: v for k, v in (stored or {}).items() if k in DEFAULT_CATEGORY_NAMES and v})
+
+
+def vocabulary(prefs, names=None):
+    '''The plugin's own tags and the rules that decide them, as published in fanfic_tagger.json.'''
+    return {
+        'types': {'fanfic': TYPE_FANFIC, 'book': TYPE_BOOK},
+        'former_types': dict(FORMER_TYPES),
+        'former_lengths': dict(FORMER_LENGTHS),
+        'ratings': list(RATINGS),
+        'lengths': [
+            {'tag': LENGTH_ONESHOT, 'rule': 'one chapter (fanfics only)'},
+            {'tag': LENGTH_SHORT, 'max_words': prefs['short_max']},
+            {'tag': LENGTH_LONG, 'max_words': prefs['long_max']},
+            {'tag': LENGTH_HUGE},
+        ],
+        'eras': [{'tag': tag, 'before_year': start} for tag, start in zip(ERAS, ERA_STARTS)] + [{'tag': ERAS[-1]}],
+        'categories': dict(names or DEFAULT_CATEGORY_NAMES),
+    }
+
 
 # the AO3 preface field of a tag, as read_markup gives it
 FIELD_CATEGORY = {'rating': CAT_AO3, 'categories': CAT_AO3, 'collections': CAT_AO3, 'series': CAT_AO3,
@@ -557,7 +623,7 @@ _WARN = re.compile(r'(?i)\b(rape|non-?con|dub-?con|dubious consent|consent issue
                    r'trauma\w*|ptsd|panic attacks?|anxiety|depression|mental health|grief|mourning|infidelity|cheating|'
                    r'bullying|manipulation|gaslighting|stalking|captivity|imprisonment|hostage|animal cruelty|'
                    r'child neglect|cutting|starvation|sexual assault|sexual coercion|non-consensual|mutilation|'
-                   r'cannibalism|mind control|blackmail|prostitution|stockholm syndrome)\b')
+                   r'cannibalism|mind control|blackmail|prostitution|stockholm syndrome|forced pregnancy|forced impregnation)\b')
 _SMUT = re.compile(r'(?i)(\bsex\b|\bsexual|smut|kink|porn|\boral\b|blow ?jobs?|cunnilingus|fellatio|masturbat|fingering|'
                    r'orgasm|bondage|bdsm|spanking|choking|voyeur|exhibition|dirty talk|\bpraise\b|edging|overstimulation|'
                    r'\bcum\b|come play|frottage|rimming|\banal\b|vaginal|penetration|lingerie|nipple|breast|\bcock|\bdick|'
@@ -588,6 +654,56 @@ _SETTING = re.compile(r'(?i)(alternate universe|^au\b|post-war|post war|post-hog
                        r'royalty|college|university|battle of hogwarts|wizarding wars?\b|^book \d|horcrux hunt|'
                        r'not canon compliant|(harry potter|hogwarts) (\d\w*|first|second|third|fourth|fifth|sixth|'
                        r'seventh|eighth|ninth|tenth) year|voldemort wins)')
+# places and occasions, which belong to the setting too
+_PLACES = re.compile(r'(?i)(^hogwarts$|hogwarts library|malfoy manor|grimmauld|the burrow|hogsmeade|diagon alley|'
+                     r'knockturn|^azkaban$|\bmanor\b|\blondon\b|\bparis\b|\bfrance\b|\bitaly\b|\begypt\b|australia|'
+                     r'bulgaria|morocco|marrakesh|caribbean|scotland|ireland|countryside|small town|\bbeach\b|cottage|'
+                     r'christmas|halloween|valentine|new year|easter|\byule\b|holidays?\b|summer|winter|autumn|birthday|'
+                     r'wedding season|world travel|'
+                     # the places of the wizarding world (the institutions themselves are lore)
+                     r'^(the )?ministry of magic$|ministry of magic (ball|galas?)|^st\.? mungo.?s( hospital)?$|'
+                     r'^gringotts( wizarding bank)?$|^department of mysteries$|room of requirement|quidditch pitch|'
+                     r'dragon sanctuary|^shell cottage|^nott manor)')
+# the shape of the text: letters, texts, art, translation...
+_FORMAT = re.compile(r'(?i)(epistolary|\bletters?\b|texting|text ?fic|\bsms\b|chat ?fic|social media|socmed|songfic|'
+                     r'audio ?fic|podfic|illustrat|embedded (art|images)|\bfan ?art\b|\bart by\b|with artwork|nsfw.?ish art|'
+                     r'nsfw art|art inside|translation|перевод|traduction|flashbacks?|non-linear|drabble|ficlet|outtakes?|'
+                     r'deleted scenes?|choose your own adventure|\bdiary\b|journal entries|e-?mails?|newspaper|'
+                     r'multiple formats|story within a story|framing device|second person|first person|present tense)')
+# how the fic came to be: fests, challenges, exchanges, prompts, gifts, art and beta credits, permissions
+_CREDITS = re.compile(r'(?i)((?<!mani)(?<!in)fest\b|\bchallenges?\b|(?<!power )(?<!home )(?<!book )(?<!student )'
+                      r'\bexchange( \d{4})?$|\bprompts?\b|\bprompted\b|^art by\b|\bcover (art )?by\b|^betaed$|'
+                      r"\bbeta(ed|'d)? by\b|^collaboration$|\bart\W{1,5}(and )?fic collab|\bfic\W{1,5}(and )?art collab|"
+                      r'^happy birthday \w+$|\bgift for\b|^a treat for\b|podfic welcome|permission to podfic|'
+                      r'podfic permission)')
+# other works, myths, artists and fandoms the fic cites or is inspired by
+_REFERENCES = re.compile(r'(?i)(mytholog|\bmyths?\b|folklore|\blegends?\b|arthurian|\bodin\b|\bzeus\b|\bhades\b|persephone|'
+                         r'greek gods?|norse|\bloki\b|ishtar|baba yaga|fairy ?tales?|retelling|inspired by|based on|'
+                         r'\(band\)|\(song\)|\(album\)|taylor swift|\bsong:|\balbum:|lyrics|\bmovies?\b|\bfilm\b|musical\b|'
+                         r'shakespeare|jane austen|pride and prejudice|hamlet|cyrano|bridgerton|the hobbit|tolkien|'
+                         r'lord of the rings|supernatural|marvel|doctor who|star wars|hunger games|twilight|gossip girl|'
+                         r'game of thrones|peaky blinders|disney|beauty and the beast|bambi|crossover|references? to (a|the) |'
+                         r'dance gavin dance|emarosa|chase atlantic|devil wears prada|beatles|abba|hozier|nelly furtado)')
+# the wizarding world (lore): magic, objects, creatures, institutions, its society
+_MAGIC = re.compile(r'(?i)(\bmagic|magical|\bspells?\b|enchant|\bcharms?\b|\bcurses?\b|cursed|\bhex|jinx|potions?|occlumen|'
+                    r'legilimen|obliviat|memory charm|veritaserum|amortentia|polyjuice|felix felicis|draught|elixir|'
+                    r'time[- ]turner|horcrux|unforgivable|crucio|cruciatus|imperio|imperius|avada|dark mark|\bwands?\b|'
+                    r'wandless|patronus|animagus|animagi|metamorph|apparat|portkey|\bfloo\b|quidditch|ministry of magic|'
+                    r'wizengamot|department of mysteries|unspeakables?\b|aurors?\b|st\.? mungo|gringotts|room of requirement|'
+                    r'vanishing cabinet|pensieve|marauder.?s map|invisibility cloak|deathly hallows|elder wand|'
+                    r'unbreakable vow|pureblood|pure-blood|blood purity|sacred twenty|noble and most ancient|house[- ]elf|'
+                    r'house elves|goblins?|centaurs?|vampires?|werewol|veela|dragons?\b|creature|basilisk|thestral|niffler|'
+                    r'kneazle|hippogriff|dementors?\b|inferi|necroman|rituals?\b|\brunes?\b|arithmancy|divination|alchemy|'
+                    r'herbology|mind heal|soul ?bonds?|bonding magic|ley lines|wizarding)')
+# what the story is about, beyond tropes, warnings and moods
+_THEMES = re.compile(r'(?i)(healing|recovery|memory loss|amnesia|\bmemor(y|ies)\b|pregnan|infertil|parenthood|parenting|'
+                     r'kid ?fic|children|babies|therapy|forgiveness|betrayal|\bgrief\b|loneliness|guilt|trust issues|'
+                     r'personal growth|character development|self[- ]discovery|identity|politics|political|espionage|'
+                     r'\bspies\b|\bspy\b|undercover|corruption|power dynamics|power imbalance|obsessi|possessive|protective|'
+                     r'revenge|vengeance|survival|prejudice|bigotry|classism|social class|divorce|insecurity|self[- ]esteem|'
+                     r'body image|ambition|freedom|justice|religion|faith|mortality|addiction recovery|education|'
+                     r'coming of age|growing up|found family|chosen family|adoption|nightmares|dreams|moral ambiguity|'
+                     r'morally (grey|gray|ambiguous))')
 _ENDING = re.compile(r'(?i)(happy ending|\bh\.?e\.?a\b|happily ever after|sad ending|bittersweet ending|hopeful ending|'
                      r'open ending|ambiguous ending|tragic ending|unhappy ending|alternate ending|\w+ ending$)')
 _AO3 = re.compile(r'(?i)^(fanworks|no archive warnings apply|choose not to use archive warnings|'
@@ -636,6 +752,25 @@ def parse_category_rules(text):
     return rules
 
 
+# what only an author's remark to the reader says: about the tags, the chapters or the writing,
+# an apology, a joke, a promise ("Other Character Tags to Be Added", "I'm not listing them all lol")
+_AUTHOR_NOTE = re.compile(
+    r"(?i)(\bto be (added|updated|revealed|announced)\b|\b(tags?|characters?|relationships?|ships?) (will be|to be|may be|might be) "
+    r"(added|updated)|\bupdating (the )?tags\b|\b(tags?|warnings?) (updated|added) as\b|\bas (the )?(story|fic|work) "
+    r"(progresses|goes on|continues|updates)|\bnot listing\b|\bforgetting to (list|tag|add)\b|\bpeople you know\b|"
+    r"\bwouldn'?t you like to know\b|\bwouldn’t you like to know\b|\bdid i (say|mention|forget)\b|\b(lol|lmao|lmfao|rofl)\b|"
+    r"^sorry\b|\bsorry$|^trust me$|^must read$|\bi (wrote|promise|swear|tried|forgot)\b|\bstarts (in )?chapter\b|"
+    r"\b(more|other) (tags|characters|relationships) (to come|coming)\b|\bi(’|')?m (so )?sorry\b|\bbear with me\b|"
+    r"\bfirst (fic|fanfic|work)\b|\bplease (read|comment|enjoy|be kind)\b|\benjoy\b!?$|\bhope you (like|enjoy)\b)")
+
+
+def is_author_note(tag):
+    '''A tag that is surely an author's note to the reader, whatever AO3 field it was written in.
+    A warning or a description in a chatty tone is not one ("Infidelity If You Squint").'''
+    t = re.sub(r'(?i)\s*-\s*freeform$', '', html.unescape(tag)).strip()
+    return bool(_AUTHOR_NOTE.search(t))
+
+
 def is_author_comment(tag):
     '''A tag that talks to the reader rather than describing the fic.'''
     words = re.findall(r"[\w'’]+", tag)
@@ -647,9 +782,13 @@ def is_author_comment(tag):
 class CategoryGuesser:
     '''Proposes a category for the tags that are in none.
     categories: {category: [tag, ...]} as Calibre stores them (user_categories, tags only);
-    rules: user rules (parse_category_rules); ships: ship labels of the plugin.'''
+    rules: user rules (parse_category_rules); ships: ship labels of the plugin;
+    names: {role: category name} (category_names); tag_rules: the spelling rules (rules.TagRules),
+    which know the mentions and the past relationships.'''
 
-    def __init__(self, categories, rules=(), ships=()):
+    def __init__(self, categories, rules=(), ships=(), names=None, tag_rules=None):
+        self.names = category_names(names)
+        self.tag_rules = tag_rules
         self.categories = {c: set(tags) for c, tags in categories.items()}
         self.ranged = {t.lower() for tags in self.categories.values() for t in tags}
         self.by_norm = {}
@@ -660,9 +799,9 @@ class CategoryGuesser:
         self.own = {t.lower(): CAT_TYPE for t in TYPES}
         self.own.update({t.lower(): CAT_AUDIENCE for t in RATINGS})
         self.own.update({t.lower(): CAT_ERA for t in ERAS})
-        self.own.update({t.lower(): CAT_LENGTH for t in (LENGTH_ONESHOT, LENGTH_SHORT, LENGTH_LONG, LENGTH_HUGE)})
+        self.own.update({t.lower(): CAT_LENGTH for t in LENGTHS})
         self.own.update({s.lower(): CAT_SHIP for s in ships})
-        names = {_base_name(t) for t in self.categories.get(CAT_CHARACTERS, ())}
+        names = {_base_name(t) for t in self.categories.get(self.names[CAT_CHARACTERS], ())}
         self.full_names = sorted((n for n in names if len(n.split()) >= 2), key=len, reverse=True)
         self.name_keys = {n.lower() for n in names} | {n.lower() for n in MAIN_FIRST_NAMES}
         self.name_norms = {_norm_tag(n) for n in self.full_names}
@@ -679,21 +818,34 @@ class CategoryGuesser:
         names = list(self.full_names) + [n for n in extra_names if len(n.split()) >= 2] + list(MAIN_FIRST_NAMES)
         return names
 
-    def guess(self, tag, field=None, characters=()):
+    def guess(self, tag, field=None, characters=(), exclude=None):
         '''Category for one tag, or None. field: the tag's AO3 preface field ('characters',
-        'relationships', 'additional tags'...); characters: the book's characters.'''
+        'relationships', 'additional tags'...); characters: the book's characters; exclude: a category
+        whose own tags do not count (to file elsewhere a tag that is in it by mistake).'''
+        self._exclude = exclude
         cat = self._guess(tag, field, characters)
-        return cat if cat in self.categories else None
+        cat = self.names.get(cat, cat)
+        # the categories of the cited and of the past are created on demand, the others must exist
+        new = cat in [self.names[r] for r in CREATED_ROLES]
+        return cat if cat in self.categories or (new and cat) else None
 
     def _guess(self, tag, field, characters):
         low = tag.lower()
         for pattern, cat in self.rules:
             if pattern.search(tag):
                 return cat
+        role = self.tag_rules.role(tag) if self.tag_rules else None
+        if role:
+            return role
         if low in self.own:
             return self.own[low]
+        # an author's note, whatever field it was written in (before the fields and the variants)
+        if is_author_note(tag):
+            return CAT_NOTES
+        if _CREDITS.search(tag):
+            return CAT_CREDITS
         variant = self.by_norm.get(_norm_tag(tag)) if self.use_variants else None
-        if variant:
+        if variant and variant != getattr(self, '_exclude', None):
             return variant
         # AO3's placeholders for invented characters, and notes about the work itself
         if _AO3.match(tag):
@@ -712,6 +864,10 @@ class CategoryGuesser:
         if ends and '/' not in tag and '&' not in tag and not re.match(r'(?i)^(pov|past|minor|background)\b', tag) \
                 and not (_SETTING.search(ends.group(1)) and not re.search(r'(?i)time travel', ends.group(1))):
             return CAT_TRAITS
+        # a relation that is over, said in other words than "past": kept as written, filed with the past ones
+        if re.search(r'\w ?[/&] ?\w', tag) and not _WARN.search(tag) and (
+                re.match(r'(?i)^(divorced|former|ex|ex-)\s', tag) or re.search(r'(?i)\((previous|former|ex|divorced)\)$', tag)):
+            return CAT_PAST
         if re.match(r'(?i)^(past|minor|background|implied|former|married|divorced) ', tag) and re.search(r'\w ?[/&] ?\w', tag) \
                 and not _WARN.search(tag):
             return CAT_RELATIONS
@@ -732,19 +888,27 @@ class CategoryGuesser:
         if is_author_comment(tag):
             return CAT_NOTES
         if _SMUT.search(re.sub(r'(?i)\b(bi|homo|hetero|pan|a)sexual(ity)?\b|\banaly\w*', ' ', tag)):
-            return CAT_SMUT
+            return CAT_SPICE
         if _ENDING.search(tag):
             return CAT_ENDING
-        if _SETTING.search(tag):
+        if _FORMAT.search(tag):
+            return CAT_FORMAT
+        if _REFERENCES.search(tag):
+            return CAT_REFERENCES
+        if _SETTING.search(tag) or _PLACES.search(tag):
             return CAT_SETTING
         if '/' not in tag and re.search(r'\b(' + '|'.join(re.escape(n) for n in names) + r')\b', plain, re.I):
             return CAT_TRAITS
         if _TRAIT_WORDS.search(tag):
             return CAT_TRAITS
+        if _MAGIC.search(tag):
+            return CAT_MAGIC
         if _MOOD.search(tag):
             return CAT_MOOD
         if _TROPE.search(tag):
             return CAT_TROPE
+        if _THEMES.search(tag):
+            return CAT_THEMES
         return None
 
     def unranged(self, tags):
