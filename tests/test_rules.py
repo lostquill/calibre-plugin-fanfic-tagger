@@ -124,6 +124,9 @@ class Precisions(unittest.TestCase):
         r = rules.TagRules('Time Turners = Time Turner', CHARACTERS, everywhere_text='Harry Potter',
                            exceptions_text='Hazard (Harry Potter)')
         self.assertEqual(r.normalize('Occlumency (Harry Potter)')[0], 'Occlumency')
+        # inside the tag too
+        self.assertEqual(r.normalize('Malfoy Family (Harry Potter) Portraits')[0], 'Malfoy Family Portraits')
+        self.assertEqual(r.normalize('The Ministry of Magic (Harry Potter) Is Terrible')[0], 'The Ministry of Magic Is Terrible')
         self.assertEqual(r.normalize('Crucio | Cruciatus Curse (Harry Potter)')[0], 'Crucio | Cruciatus Curse')
         self.assertEqual(r.normalize('Time Turner (Harry Potter)')[0], 'Time Turners')
         self.assertEqual(r.normalize('Hazard (Harry Potter)')[0], 'Hazard (Harry Potter)')

@@ -542,10 +542,13 @@ class TagRules:
             # the site's field written after the tag ("Voldemort - Relationship"), as "- Freeform"
             t, kind = t[:-len(RELATIONSHIP)].strip(), kind or KIND_PRECISION
             low = t.lower()
-        for suffix in self.everywhere:
-            if low.endswith(suffix) and len(low) > len(suffix) and low not in self.exceptions:
-                t, kind = t[:-len(suffix)].strip(), kind or KIND_PRECISION
-                low = t.lower()
+        for precision in self.everywhere:
+            # at the end or inside the tag ("Malfoy Family (Harry Potter) Portraits")
+            if precision in low and low != precision and low not in self.exceptions:
+                stripped = re.sub(r'\s+', ' ', re.sub(r'\s*' + re.escape(precision) + r'\s*', ' ', t, flags=re.I)).strip()
+                if stripped:
+                    t, kind = stripped, kind or KIND_PRECISION
+                    low = t.lower()
         if low in self.aliases:
             t, kind = self.aliases[low], kind or KIND_ALIAS
         mention = self._mention(t)
