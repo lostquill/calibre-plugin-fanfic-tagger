@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+# notes for other agents and preview reports: kept local
+passation-*.md
+apercu-*.md
+compte-rendu-*.md
