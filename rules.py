@@ -188,6 +188,7 @@ _SENTENCE_VERBS = {'is', 'are', 'was', 'were', 'has', 'have', 'had', 'can', 'wil
                    'gets', 'knows', 'thinks', 'wants', 'needs', 'likes', 'loves', 'hates', 'takes', 'makes', 'falls',
                    'tries', 'learns', 'rides', 'buys', 'slaps', 'lives', 'dies', 'wins', 'cries', 'cooks', 'bakes', 'reads',
                    'swears', 'flirts', 'pines', 'sulks', 'fights', 'helps', 'judges', 'meddles', 'ships'}
+_AU_FORM = re.compile(r'(?i)^(?:au|alternate universe)\s*[-–:]\s*(\S.*)$')
 # the point of view of a character, however written: "Draco POV", "Theo's POV", "Draco Malfoy Perspective", "POV Draco"
 _POV_AFTER = re.compile(r"(?i)^(.+?)\s+(?:pov|perspective)$")
 _POV_BEFORE = re.compile(r'(?i)^pov\s+(.+)$')
@@ -574,6 +575,10 @@ class TagRules:
                     low = t.lower()
         if low in self.aliases:
             t, kind = self.aliases[low], kind or KIND_ALIAS
+        # AO3's form of an alternate universe: "AU - War", "Alternate Universe- War" -> "Alternate Universe - War"
+        m = _AU_FORM.match(t)
+        if m and t != f'Alternate Universe - {m.group(1)}':
+            t, kind = f'Alternate Universe - {m.group(1)}', kind or KIND_ALIAS
         mention = self._mention(t)
         if mention:
             mention = self._cased(self._spelled(mention, tag))

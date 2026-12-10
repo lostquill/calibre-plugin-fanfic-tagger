@@ -460,6 +460,12 @@ class LibraryPass(unittest.TestCase):
         for tag in ('Original Character/Original Character', 'Theodore Nott/Original Character(s)'):
             self.assertEqual(r.normalize(tag)[0], tag, tag)
 
+    def test_alternate_universe_form(self):
+        r = rules.TagRules('AU - War = War AU', CHARACTERS)
+        for tag in ('AU - War', 'War AU', 'Alternate Universe- War', 'AU-War'):
+            self.assertEqual(r.normalize(tag)[0], 'Alternate Universe - War', tag)
+        self.assertEqual(r.normalize('Alternate Universe - Muggle'), ('Alternate Universe - Muggle', None))
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}
