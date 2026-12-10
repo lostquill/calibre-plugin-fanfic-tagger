@@ -283,12 +283,12 @@ class FanficTaggerAction(InterfaceAction):
         applied = prefs['category_names_applied']
         ships = [label for label, _ in core.parse_ships(cp['ships'])]
         guess = core.CategoryGuesser(lr.categories, core.parse_category_rules(prefs['category_rules']), ships,
-                                     lr.names, lr.rules).guess
+                                     lr.names, lr.rules, prefs['tag_roles']).guess
         kept = db.pref(NOTES_KEPT_PREF, []) or []
         refused = db.pref(PASS_REFUSED_PREF, []) or []
         similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
         plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
-                                 refused=refused, similar_kept=similar_kept)
+                                 refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'])
         if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
                 and not plan['similar']:
             # (the icons and the names are still made right: a pass may have stopped before them)
@@ -311,7 +311,7 @@ class FanficTaggerAction(InterfaceAction):
         if renames or skipped:
             plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
                                      guess=guess, kept_notes=kept, refused=refused,
-                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [])
+                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'])
         # a tag in no category sent to none in the preview: left there on purpose, not proposed again
         unranged = {t for t, source, _ in plan['moves'] if not source}
         no_place = [renames.get(t, t) for t, c in targets.items() if not c and t in unranged]
@@ -358,7 +358,7 @@ class FanficTaggerAction(InterfaceAction):
         lines = [summary(plan).replace('<b>', '').replace('</b>', '').replace('<br>', '\n'), f'Copie de sécurité : {saved}', '']
         for b in plan['books']:
             for old, new, _ in b['changes']:
-                lines.append(f"{b['title']} : {old} → {new}")
+                lines.append(f"{b['title']} : {old} → {new or '(retiré)'}")
             if b['words_new']:
                 lines.append(f"{b['title']} : {b['words_new']} mots" + (f" ({b['note']})" if b['note'] else ''))
             if b['length']:
@@ -580,7 +580,7 @@ class FanficTaggerAction(InterfaceAction):
             return []
         ships = [label for label, _ in core.parse_ships(core_prefs()['ships'])]
         guesser = core.CategoryGuesser(categories, core.parse_category_rules(prefs['category_rules']), ships,
-                                       lr.names, lr.rules)
+                                       lr.names, lr.rules, prefs['tag_roles'])
         left_out = {t.lower() for t in db.pref(LEFT_OUT_PREF, []) or []}
         where = {}
         for cat, cat_tags in categories.items():

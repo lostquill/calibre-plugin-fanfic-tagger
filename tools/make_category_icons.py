@@ -9,6 +9,7 @@
 #   images/themes.png             a lightbulb (what the story is about)
 #   images/format.png             a page with lines and a folded corner (the shape of the text)
 #   images/credits.png            a rosette with two ribbons (fests, challenges, gifts, credits)
+#   images/genre_fic.png          the two theatre masks (the kind of story)
 #   "C:\Program Files\Calibre2\calibre-debug.exe" -e tools\make_category_icons.py
 import os
 
@@ -255,6 +256,36 @@ def credits():
     save(img, 'credits.png')
 
 
+def genre():
+    img, p = canvas()
+    # two masks, one behind the other: comedy (filled) and tragedy (outlined)
+    pen = QPen(TEAL, 12)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(QColor('white'))
+    p.drawRoundedRect(QRectF(112, 40, 110, 140), 50, 50)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(140, 92), QPointF(160, 100))
+    p.drawLine(QPointF(194, 92), QPointF(174, 100))
+    path = QPainterPath()
+    path.moveTo(140, 150)
+    path.quadTo(167, 128, 194, 150)
+    p.drawPath(path)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(TEAL)
+    p.drawRoundedRect(QRectF(34, 76, 110, 140), 50, 50)
+    p.setBrush(QColor('white'))
+    p.drawEllipse(QPointF(66, 128), 12, 9)
+    p.drawEllipse(QPointF(112, 128), 12, 9)
+    path = QPainterPath()
+    path.moveTo(62, 166)
+    path.quadTo(89, 196, 116, 166)
+    path.quadTo(89, 182, 62, 166)
+    p.drawPath(path)
+    p.end()
+    save(img, 'genre_fic.png')
+
+
 os.makedirs(os.path.join(here, 'images'), exist_ok=True)
 mentioned()
 past_relations()
@@ -264,3 +295,4 @@ magic()
 themes()
 text_format()
 credits()
+genre()

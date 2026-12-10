@@ -403,8 +403,12 @@ class LibraryPass(unittest.TestCase):
         self.assertEqual(r.normalize('Astoria Greengrass/Draco Malfoy - Relationship (past)')[0], 'Astoria Greengrass/Draco Malfoy (past)')
         self.assertEqual(r.normalize('Secret Relationships - Relationship')[0], 'Secret Relationships')
 
+    def test_removed(self):
+        r = rules.TagRules(rules.DEFAULT_ALIASES, CHARACTERS, removed=['No Cover'])
+        self.assertEqual(r.normalize_tags(['Fluff', 'no cover']), (['Fluff'], [('no cover', '', rules.KIND_REMOVED)]))
+
     def test_decisive_roles(self):
-        for tag, role in (('Character Study', core.CAT_FORMAT), ('Slice of Life', core.CAT_FORMAT), ('Introspection', core.CAT_FORMAT),
+        for tag, role in (('Character Study', core.CAT_FORMAT), ('Slice of Life', core.CAT_GENRE), ('Romance', core.CAT_GENRE), ('Murder Mystery', core.CAT_GENRE), ('Introspection', core.CAT_FORMAT),
                           ('Extended Epilogue', core.CAT_FORMAT), ('Yes It\'s First Person', core.CAT_POV),
                           ('Touch of Unreliable Narrator', core.CAT_POV), ('Tumblr Prompt', core.CAT_CREDITS),
                           ('Not Epilogue Compliant', None), ('Epilogue Babies', None), ('Study of Ancient Runes', None)):

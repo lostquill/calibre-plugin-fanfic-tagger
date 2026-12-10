@@ -556,8 +556,10 @@ def merge_tags(existing, chosen, prefs):
 CAT_CHARACTERS, CAT_TRAITS, CAT_RELATIONS, CAT_MENTIONED, CAT_PAST = 'characters', 'traits', 'relations', 'mentioned', 'past'
 CAT_FRIENDSHIP = 'friendship'
 CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS = 'references', 'magic', 'themes', 'format', 'credits'
+CAT_GENRE = 'genre'
 # the categories the plugin creates when it files a first tag in them (the others must exist)
-CREATED_ROLES = (CAT_MENTIONED, CAT_PAST, CAT_FRIENDSHIP, CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS)
+CREATED_ROLES = (CAT_MENTIONED, CAT_PAST, CAT_FRIENDSHIP, CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS,
+                 CAT_GENRE)
 CAT_TROPE, CAT_SPICE, CAT_MOOD, CAT_WARNINGS = 'trope', 'spice', 'mood', 'warnings'
 CAT_SETTING, CAT_POV, CAT_ENDING, CAT_NOTES = 'setting', 'pov', 'ending', 'notes'
 CAT_UNIVERSE, CAT_AO3, CAT_SAFE = 'universe', 'ao3', 'safe'
@@ -566,7 +568,7 @@ CAT_SHIP, CAT_AUDIENCE, CAT_LENGTH, CAT_ERA, CAT_TYPE = 'ship', 'audience', 'len
 DEFAULT_CATEGORY_NAMES = {
     CAT_CHARACTERS: 'Featuring', CAT_MENTIONED: 'Mentionnés', CAT_TRAITS: 'Caractérisation', CAT_RELATIONS: 'Relations',
     CAT_PAST: 'Ex', CAT_FRIENDSHIP: 'Amitiés', CAT_REFERENCES: 'Références', CAT_MAGIC: 'Lore',
-    CAT_THEMES: 'Thèmes', CAT_FORMAT: 'Format', CAT_CREDITS: 'Fests & crédits', CAT_TROPE: 'Trope', CAT_SPICE: 'Spice', CAT_MOOD: 'Atmosphère', CAT_WARNINGS: 'TW',
+    CAT_THEMES: 'Thèmes', CAT_FORMAT: 'Format', CAT_CREDITS: 'Fests & crédits', CAT_GENRE: 'Genre', CAT_TROPE: 'Trope', CAT_SPICE: 'Spice', CAT_MOOD: 'Atmosphère', CAT_WARNINGS: 'TW',
     CAT_SAFE: 'Safe Space', CAT_SETTING: 'Setting', CAT_POV: 'POV', CAT_ENDING: 'Ending', CAT_NOTES: "Notes d'auteur",
     CAT_UNIVERSE: 'Univers', CAT_AO3: 'AO3', CAT_SHIP: 'Ship', CAT_AUDIENCE: 'Audience', CAT_LENGTH: 'Longueur',
     CAT_ERA: 'Ancienneté', CAT_TYPE: 'Type',
@@ -582,8 +584,9 @@ CATEGORY_ROLE_LABELS = {
     CAT_RELATIONS: 'Relations amoureuses (« / »)', CAT_PAST: 'Ex (romances terminées)', CAT_FRIENDSHIP: 'Amitiés (« & »), passées comprises',
     CAT_REFERENCES: 'Références (œuvres, mythes, autres fandoms)', CAT_MAGIC: 'Lore (monde magique : sorts, objets, créatures, institutions, société)',
     CAT_THEMES: 'Thèmes', CAT_FORMAT: 'Forme du texte',
-    CAT_CREDITS: 'Fests & crédits (comment la fic est née : fests, challenges, prompts, cadeaux, art, bêta)', CAT_TROPE: 'Tropes', CAT_SPICE: 'Scènes de sexe',
-    CAT_MOOD: 'Atmosphère', CAT_WARNINGS: 'Avertissements', CAT_SAFE: 'Ce que la fic ne contient pas',
+    CAT_CREDITS: 'Fests & crédits (comment la fic est née : fests, challenges, prompts, cadeaux, art, bêta)',
+    CAT_GENRE: 'Genre (quel type d\'histoire : romance, mystère, horreur, comédie…)', CAT_TROPE: 'Tropes', CAT_SPICE: 'Scènes de sexe',
+    CAT_MOOD: 'Atmosphère (le ton : angst, fluff, hurt/comfort…)', CAT_WARNINGS: 'Avertissements', CAT_SAFE: 'Ce que la fic ne contient pas',
     CAT_SETTING: 'Cadre', CAT_POV: 'Point de vue', CAT_ENDING: 'Fin', CAT_NOTES: "Notes d'auteur",
     CAT_UNIVERSE: 'Univers (fandoms)', CAT_AO3: 'Tags techniques d\'AO3', CAT_SHIP: 'Ship', CAT_AUDIENCE: 'Rating',
     CAT_LENGTH: 'Longueur', CAT_ERA: 'Époque', CAT_TYPE: 'Type',
@@ -673,9 +676,17 @@ _FORMAT = re.compile(r'(?i)(epistolary|\bletters?\b|texting|text ?fic|\bsms\b|ch
 # what the text is rather than what it tells: a character study, an essay, a slice of life, poetry...
 _NATURE = re.compile(r'(?i)(character (study|studies|piece|exploration)|character[- ]driven|introspect|'
                      r'self[- ]reflection|stream of consciousness|(inner|internal|interior) monologue|\bessays?\b|^meta$|'
-                     r'\bpoetry\b|prose poem|^poems?$|\bvignettes?\b|slice of life|^plotless$|no plot just vibes|'
+                     r'\bpoetry\b|prose poem|^poems?$|\bvignettes?\b|^plotless$|no plot just vibes|'
                      r'^experimental (style|structure|format|writing)$|one ?shot collection|^missing scenes?$|^time ?stamps?$|'
                      r'^epilogue$|extended epilogue|optional epilogue|epilogue added|short epilogue|non-linear narrative)')
+# the kind of story (the Genre category); the tone (angst, fluff) is the mood's
+_GENRE = re.compile(r'(?i)^(romance|romance novel|romantic comedy|rom-?com|dark romance|gothic romance|historical romance|'
+                    r'paranormal romance|mystery|murder mystery|mystery/thriller|thriller|psychological thriller|suspense|'
+                    r'horror|gothic horror|psychological horror|gothic|comedy|dark comedy|black comedy|humou?r|drama|'
+                    r'dramedy|psychological drama|family drama|crime drama|crime|tragedy|action|adventure|'
+                    r'action ?[/&] ?adventure|crack|crack treated seriously|parody|satire|fantasy|dark fantasy|'
+                    r'urban fantasy|science fiction|sci-?fi|dystopia|dystopian|historical|historical fiction|'
+                    r'slice of life|noir|detective|whodunn?it|heist|western|fairy ?tale)$')
 # the narrative voice: who tells the story and how (the POV category)
 _NARRATION = re.compile(r'(?i)(unreliable narrat|\b(first|second|third)[- ]person\b|\bpov (first|second|third)\b|'
                         r'omniscient narrat|multiple narrators?|\bpov\b(?! characters?\b))')
@@ -788,13 +799,20 @@ def is_author_comment(tag):
     return (len(words) >= 3 and bool(_CHATTY.search(tag))) or (len(words) >= 8 and not title_case)
 
 
+def _clean_genre(tag):
+    return re.sub(r'\s+', ' ', tag).strip()
+
+
 def decisive_role(tag):
     '''The role a tag belongs to by its words alone, whatever category it was filed in before: how
-    the fic came to be (credits), the narrative voice (POV), what the text is (format).'''
+    the fic came to be (credits), the narrative voice (POV), the kind of story (genre), what the text
+    is (format).'''
     if _CREDITS.search(tag):
         return CAT_CREDITS
     if _NARRATION.search(tag):
         return CAT_POV
+    if _GENRE.search(_clean_genre(tag)):
+        return CAT_GENRE
     if _NATURE.search(tag):
         return CAT_FORMAT
     return None
@@ -805,9 +823,10 @@ class CategoryGuesser:
     categories: {category: [tag, ...]} as Calibre stores them (user_categories, tags only);
     rules: user rules (parse_category_rules); ships: ship labels of the plugin;
     names: {role: category name} (category_names); tag_rules: the spelling rules (rules.TagRules),
-    which know the mentions and the past relationships.'''
+    which know the mentions and the past relationships; assigned: {tag: role} decided one by one
+    for tags no rule recognizes (the plugin's own tags still win).'''
 
-    def __init__(self, categories, rules=(), ships=(), names=None, tag_rules=None):
+    def __init__(self, categories, rules=(), ships=(), names=None, tag_rules=None, assigned=None):
         self.names = category_names(names)
         self.tag_rules = tag_rules
         self.categories = {c: set(tags) for c, tags in categories.items()}
@@ -817,7 +836,8 @@ class CategoryGuesser:
             for t in self.categories[c]:
                 self.by_norm.setdefault(_norm_tag(t), c)
         self.rules = list(rules)
-        self.own = {t.lower(): CAT_TYPE for t in TYPES}
+        self.own = {t.lower(): role for t, role in (assigned or {}).items() if role in DEFAULT_CATEGORY_NAMES}
+        self.own.update({t.lower(): CAT_TYPE for t in TYPES})
         self.own.update({t.lower(): CAT_AUDIENCE for t in RATINGS})
         self.own.update({t.lower(): CAT_ERA for t in ERAS})
         self.own.update({t.lower(): CAT_LENGTH for t in LENGTHS})

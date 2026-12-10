@@ -21,7 +21,7 @@ SHOWN_CHANGES = 2
 
 def changes_text(changes):
     '''(cell text, tooltip) for a list of (old, new, kind).'''
-    lines = [f'{old} → {new}' for old, new, _ in changes]
+    lines = [f'{old} → {new or "(retiré)"}' for old, new, _ in changes]
     if len(lines) <= SHOWN_CHANGES:
         text = ' ; '.join(lines)
     else:

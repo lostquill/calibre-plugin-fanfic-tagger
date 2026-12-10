@@ -22,7 +22,8 @@ BACKUP_NAME = re.compile(r'^\d{4}-\d{2}-\d{2}_\d{6}$')
 CATEGORY_ICONS = {core.CAT_MENTIONED: 'images/mentionnes.png', core.CAT_PAST: 'images/relations_passees.png',
                   core.CAT_FRIENDSHIP: 'images/amities.png', core.CAT_REFERENCES: 'images/references.png',
                   core.CAT_MAGIC: 'images/magie.png', core.CAT_THEMES: 'images/themes.png',
-                  core.CAT_FORMAT: 'images/format.png', core.CAT_CREDITS: 'images/credits.png'}
+                  core.CAT_FORMAT: 'images/format.png', core.CAT_CREDITS: 'images/credits.png',
+                  core.CAT_GENRE: 'images/genre_fic.png'}
 
 
 def stored_tag_categories(db):

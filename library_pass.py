@@ -72,7 +72,7 @@ def file_tags(categories, all_tags, changes, rules, names, guess=None):
     present = {t.lower() for t in all_tags}
     ao3, relations = names.get('ao3'), names['relations']
     for old, new, kind in changes:
-        if rules.role(new) or where(new):
+        if not new or rules.role(new) or where(new):
             continue
         for cat in where(old):
             # freed of its " - Freeform", a tag leaves AO3's technical tags: a relation for the
@@ -163,7 +163,7 @@ def alias_lines(renames):
     return [f'{quoted(new)} = {quoted(old)}' for old, new in renames.items()]
 
 
-def file_unranged(cats, all_tags, rules, names, guess, refused=()):
+def file_unranged(cats, all_tags, rules, names, guess, refused=(), assigned=None):
     '''Proposals for the tags in no category, and for the tags filed by mistake in a category of
     the rules (a sentence in the friendships'): (new categories, [(tag, from or '', to)]).
     guess: tag -> category or None; refused: tags left in no category on purpose.'''
@@ -216,6 +216,20 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=()):
                 cats.setdefault(traits, []).append(tag)
             moves = [m for m in moves if not (m[0] == tag and m[2] == notes)]
             moves.append((tag, notes if tag.lower() in ranged else '', traits))
+    # a category decided for the tag itself (the settings' table): it wins over where the tag is
+    for role_tag, role in (assigned or {}).items():
+        target = names.get(role)
+        if not target:
+            continue
+        for cat in list(cats):
+            for tag in [t for t in cats[cat] if t.lower() == role_tag.lower()]:
+                if cat == target:
+                    continue
+                cats[cat] = [t for t in cats[cat] if t != tag]
+                if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
+                    cats.setdefault(target, []).append(tag)
+                moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
+                moves.append((tag, cat if tag.lower() in ranged else '', target))
     # a place of the wizarding world is a setting ("Ministry of Magic", "St Mungo's Hospital")
     lore, setting = names[core.CAT_MAGIC], names[core.CAT_SETTING]
     for tag in list(cats.get(lore, [])):
@@ -273,7 +287,7 @@ def chained(moves):
 
 
 def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(), guess=None, kept_notes=(),
-         refused=(), similar_kept=()):
+         refused=(), similar_kept=(), assigned=None):
     '''What the pass would do. books: [{'id', 'title', 'authors', 'tags', 'words', 'chapters'}] (every
     book of the library); categories: {name: [tags]}; names: {role: wanted name}; applied: {role:
     name in Calibre}; counted: {book id: (words, language, by default)} for the books without words.
@@ -333,7 +347,8 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
     cats, moves = file_tags(categories, all_tags, all_changes, rules, names, guess)
     notes, notes_doubtful = author_notes(cats, all_tags, names, rules, kept_notes)
     noted = {t.lower() for t, _ in notes + notes_doubtful}
-    cats, proposed = file_unranged(cats, [t for t in all_tags if t.lower() not in noted], rules, names, guess, refused)
+    cats, proposed = file_unranged(cats, [t for t in all_tags if t.lower() not in noted], rules, names, guess, refused,
+                                   assigned)
     moves = chained(moves + proposed)
     # (the tags that had no category; the others are moves)
     counts['proposed'] = sum(1 for _, source, _ in moves if not source)

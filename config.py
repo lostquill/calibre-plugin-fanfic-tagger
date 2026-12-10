@@ -23,6 +23,10 @@ prefs.defaults['backup_folder'] = os.path.join(os.path.expanduser('~'), 'Documen
 prefs.defaults['backups_kept'] = 3
 prefs.defaults['default_publisher'] = ''   # for a book that has no publisher ('' = leave it empty)
 prefs.defaults['categorize'] = True        # after tagging, propose a category for the tags that are in none
+# {tag: role} decided one by one for the tags no rule recognizes (a category for each)
+prefs.defaults['tag_roles'] = {}
+# tags taken off every book by the library pass (an obsolete marker)
+prefs.defaults['removed_tags'] = []
 prefs.defaults['category_rules'] = (        # the user's own rules, before the built-in ones
     '# Une règle par ligne : motif = Catégorie. Le motif est une expression régulière, sans tenir compte des majuscules.\n'
     '# Exemple : ^Hogwarts \\w+ Year$ = Setting\n')
@@ -66,7 +70,7 @@ def tag_rules(characters=(), relation_counts=None):
     return rules.TagRules(prefs['aliases'], characters, prefs['fandom_precisions'], prefs['fandom_exceptions'],
                           relation_counts, prefs['reorder_relations'], core.FORMER_TAGS, prefs['acronyms'],
                           [label for label, _ in core.parse_ships(prefs['ships'])], prefs['title_case'],
-                          prefs['case_exceptions'], prefs['fandom_everywhere'])
+                          prefs['case_exceptions'], prefs['fandom_everywhere'], prefs['removed_tags'])
 
 
 publish()
