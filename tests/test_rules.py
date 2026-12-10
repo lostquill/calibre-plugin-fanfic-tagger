@@ -441,6 +441,11 @@ class LibraryPass(unittest.TestCase):
         self.assertEqual(r.normalize('Permanently Broken Golden Trio')[0], 'Permanently Broken Golden Trio')
         self.assertEqual(r.normalize('Golden Trio')[0], 'The Golden Trio')
 
+    def test_original_character_sides(self):
+        r = rules.TagRules('Original Characters = Original Character | Original Character(s)', CHARACTERS + ['Original Characters'])
+        for tag in ('Original Character/Original Character', 'Theodore Nott/Original Character(s)'):
+            self.assertEqual(r.normalize(tag)[0], tag, tag)
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}

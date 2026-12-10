@@ -399,6 +399,8 @@ class TagRules:
     def _side(self, side):
         '''One side of a relation: (its reference name, is it a known character?) or None. A word that
         qualifies the relation is kept before the full name ("Background Ron" -> "Background Ron Weasley").'''
+        if re.fullmatch(r'(?i)original (female |male |child |non-binary )?characters?(\(s\))?', _clean(side)):
+            return _clean(side), False      # a placeholder, kept as written ("Original Character/Original Character")
         m = _SIDE_QUALIFIER.match(_clean(side))
         if m:
             name = self.character(m.group(2))
