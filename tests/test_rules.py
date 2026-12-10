@@ -156,10 +156,19 @@ class Qualifiers(unittest.TestCase):
 
     def test_sentences_and_surnames_left_alone(self):
         r = make()
-        for tag in ('Draco saves Hermione', 'Hermione and Draco', 'Theo just wants Draco', 'Andromeda Black Malfoy',
-                    'Death Eater Malfoy', 'Hermione Becomes a Malfoy', 'Kidnapping - Not Hermione',
+        self.assertEqual(r.normalize('Hermione and Draco')[0], 'Hermione Granger and Draco Malfoy')
+        for tag in ('Andromeda Black Malfoy', 'Death Eater Malfoy', 'Kidnapping - Not Hermione',
                     'Get over yourself Draco', 'Soft Draco Malfoy', 'Minor Astoria Greengrass'):
             self.assertEqual(r.normalize(tag), (tag, None), tag)
+
+    def test_sentence_subject_full_name(self):
+        # a sentence whose subject is a first name gets the full name; the rest is left as written
+        r = make()
+        self.assertEqual(r.normalize('Draco saves Hermione')[0], 'Draco Malfoy saves Hermione')
+        self.assertEqual(r.normalize('Hermione Becomes a Malfoy')[0], 'Hermione Granger Becomes a Malfoy')
+        self.assertEqual(r.normalize("Draco's Veela Is a Bit of a Perv")[0], "Draco Malfoy's Veela Is a Bit of a Perv")
+        self.assertEqual(r.normalize('Hermione and Draco Are Idiots')[0], 'Hermione Granger and Draco Malfoy Are Idiots')
+        self.assertEqual(r.normalize('Astoria Greengrass Bashing')[0], 'Astoria Greengrass Bashing')
 
 
 class Relations(unittest.TestCase):

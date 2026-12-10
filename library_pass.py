@@ -205,8 +205,7 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=(), assigned=None
             cats[cat] = [t for t in cats[cat] if t != tag]
             if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
                 cats.setdefault(target, []).append(tag)
-            moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
-            moves.append((tag, '' if tag.lower() not in ranged else cat, target))
+            moves.append((tag, cat, target))
     # a sentence about a character filed with the authors' notes, that does not speak to the reader: a characterization
     traits = names[core.CAT_TRAITS]
     for tag in list(cats.get(notes, [])):
@@ -214,8 +213,7 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=(), assigned=None
             cats[notes] = [t for t in cats[notes] if t != tag]
             if tag.lower() not in {t.lower() for t in cats.get(traits, [])}:
                 cats.setdefault(traits, []).append(tag)
-            moves = [m for m in moves if not (m[0] == tag and m[2] == notes)]
-            moves.append((tag, notes if tag.lower() in ranged else '', traits))
+            moves.append((tag, notes, traits))
     # a category decided for the tag itself (the settings' table): it wins over where the tag is
     for role_tag, role in (assigned or {}).items():
         target = names.get(role)
@@ -228,8 +226,7 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=(), assigned=None
                 cats[cat] = [t for t in cats[cat] if t != tag]
                 if tag.lower() not in {t.lower() for t in cats.get(target, [])}:
                     cats.setdefault(target, []).append(tag)
-                moves = [m for m in moves if not (m[0] == tag and m[2] == cat)]
-                moves.append((tag, cat if tag.lower() in ranged else '', target))
+                moves.append((tag, cat, target))
     # a place of the wizarding world is a setting ("Ministry of Magic", "St Mungo's Hospital")
     lore, setting = names[core.CAT_MAGIC], names[core.CAT_SETTING]
     for tag in list(cats.get(lore, [])):
@@ -237,9 +234,7 @@ def file_unranged(cats, all_tags, rules, names, guess, refused=(), assigned=None
             cats[lore] = [t for t in cats[lore] if t != tag]
             if tag.lower() not in {t.lower() for t in cats.get(setting, [])}:
                 cats.setdefault(setting, []).append(tag)
-            # (a tag just proposed for the lore is proposed for the setting instead)
-            moves = [m for m in moves if not (m[0] == tag and m[2] == lore)]
-            moves.append((tag, '' if tag.lower() not in ranged else lore, setting))
+            moves.append((tag, lore, setting))
     # a relation that is over, said in other words ("Divorced A & B", "Former A/B"): with the past ones
     relations, past = names[core.CAT_RELATIONS], names[core.CAT_PAST]
     for tag in list(cats.get(relations, [])):
@@ -349,9 +344,11 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
     noted = {t.lower() for t, _ in notes + notes_doubtful}
     cats, proposed = file_unranged(cats, [t for t in all_tags if t.lower() not in noted], rules, names, guess, refused,
                                    assigned)
+    # (a tag moved twice in the pass, A -> B -> C, is one move A -> C; one back where it was is none)
     moves = chained(moves + proposed)
     # (the tags that had no category; the others are moves)
-    counts['proposed'] = sum(1 for _, source, _ in moves if not source)
+    renamed = {new.lower() for _, new, _ in all_changes if new}
+    counts['proposed'] = sum(1 for tag, source, _ in moves if not source and tag.lower() not in renamed)
     counts['books'] = len(result)
     counts['replaced'] = sum(len(b['changes']) for b in result)
     created = [c for c in cats if c not in categories]

@@ -589,6 +589,9 @@ class TagRules:
         qualified = self._qualifier(t)
         if qualified and qualified != t:
             t, kind = qualified, kind or KIND_QUALIFIER
+        subject = self._full_subject(t)
+        if subject and subject != t:
+            t, kind = subject, kind or KIND_QUALIFIER
         if t.lower() in self.raw_characters or t.lower() in {c.lower() for c in characters} or \
                 any(t.lower().endswith(s.lower()) for s in SITE_SUFFIXES[:1]):
             stripped = self._alias(self._strip(t))
@@ -603,6 +606,34 @@ class TagRules:
         if cased != t:
             t, kind = cased, kind or KIND_CASE
         return t, (kind if t != tag else None)
+
+    def _full_subject(self, tag):
+        '''A sentence whose subject is a character's first name gets the full name: "Theo Is His Own Trigger
+        Warning" -> "Theodore Nott Is His Own Trigger Warning", "Hermione and Draco Are Idiots" -> "Hermione
+        Granger and Draco Malfoy Are Idiots", "Draco's Veela..." -> "Draco Malfoy's Veela...". None otherwise.'''
+        words = tag.split()
+        if len(words) < 3 or '/' in tag or ' & ' in tag or tag.lower() in self.protected:
+            return None
+
+        def full(word, following):
+            m = re.match(r"^(.+?)(['’]s)?$", word)
+            name, possessive = m.group(1), m.group(2) or ''
+            ref = self.first_names.get(name.lower())
+            # (already the full name: "Draco Malfoy Is...")
+            after = re.sub(r"\W", '', re.sub(r"['’]s\W*$", '', following or '')).lower()
+            if not ref or after in [w.lower() for w in ref.split()[1:]]:
+                return None
+            return ref + possessive
+
+        first = full(words[0], words[1])
+        if not first:
+            return None
+        rest = words[1:]
+        if len(rest) >= 2 and rest[0].lower() in ('and', '&'):
+            second = full(rest[1], rest[2] if len(rest) > 2 else None)
+            if second:
+                rest = [rest[0], second] + rest[2:]
+        return ' '.join([first] + rest)
 
     def _pov(self, tag):
         '''"POV <full name>" for the point of view of a known character, or None ("Eventual Draco POV",
