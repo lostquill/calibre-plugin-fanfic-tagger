@@ -18,6 +18,9 @@ prefs.defaults['recycle'] = True           # after import, send the added EPUBs 
 prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
 prefs.defaults['chapters_column'] = '#chapters'  # custom column (integer) for the published chapters
 prefs.defaults['complete_column'] = '#complete'  # custom column (yes/no): is the fic finished?
+# the safety copies made before a library pass (about 12 MB each), with Calibre's other backups
+prefs.defaults['backup_folder'] = os.path.join(os.path.expanduser('~'), 'Documents', 'Sauvegardes Calibre', 'fanfic-tagger')
+prefs.defaults['backups_kept'] = 3
 prefs.defaults['default_publisher'] = ''   # for a book that has no publisher ('' = leave it empty)
 prefs.defaults['categorize'] = True        # after tagging, propose a category for the tags that are in none
 prefs.defaults['category_rules'] = (        # the user's own rules, before the built-in ones
@@ -133,6 +136,22 @@ class ConfigWidget(QWidget):
                                           'Un éditeur existant n\'est jamais remplacé.')
         f.addRow('Éditeur par défaut (livres) :', self.default_publisher)
 
+        self.backup_folder = QLineEdit(prefs['backup_folder'])
+        self.backup_folder.setToolTip('Où le passage sur toute la bibliothèque range sa copie de sécurité (la base, les '
+                                      'catégories et leurs icônes, ces réglages), avant d\'écrire.')
+        b = QPushButton('Parcourir…')
+        b.clicked.connect(self.browse_backups)
+        h = QHBoxLayout()
+        h.addWidget(self.backup_folder)
+        h.addWidget(b)
+        f.addRow('Copies de sécurité :', h)
+        self.backups_kept = QSpinBox()
+        self.backups_kept.setRange(1, 100)
+        self.backups_kept.setValue(prefs['backups_kept'])
+        self.backups_kept.setSuffix(' dernières')
+        self.backups_kept.setToolTip('Les plus anciennes sont supprimées après chaque nouvelle copie (environ 12 Mo chacune).')
+        f.addRow('Copies gardées :', self.backups_kept)
+
         self.short_max = self.threshold(prefs['short_max'])
         f.addRow(f'« {core.LENGTH_SHORT} » jusqu\'à :', self.short_max)
         self.long_max = self.threshold(prefs['long_max'])
@@ -242,8 +261,15 @@ class ConfigWidget(QWidget):
         if d:
             self.folder.setText(d)
 
+    def browse_backups(self):
+        d = choose_dir(self, 'fanfic-tagger-backup-folder', 'Dossier des copies de sécurité')
+        if d:
+            self.backup_folder.setText(d)
+
     def save_settings(self):
         prefs['import_folder'] = self.folder.text().strip()
+        prefs['backup_folder'] = self.backup_folder.text().strip() or prefs.defaults['backup_folder']
+        prefs['backups_kept'] = self.backups_kept.value()
         prefs['recycle'] = self.recycle.isChecked()
         prefs['words_column'] = self.words_column.text().strip()
         prefs['chapters_column'] = self.chapters_column.text().strip()

@@ -6,6 +6,7 @@
 import datetime
 import json
 import os
+import re
 import shutil
 
 from calibre.constants import config_dir
@@ -15,8 +16,8 @@ from calibre_plugins.fanfic_tagger.config import category_names, prefs, tag_rule
 
 JOURNAL = os.path.join(config_dir, 'plugins', 'fanfic_tagger_journal.txt')
 JOURNAL_LINES = 3000
-BACKUPS = os.path.join(config_dir, 'plugins', 'fanfic_tagger_backups')
-BACKUPS_KEPT = 3
+# the name of a copy's folder: only these are ever deleted from the backup folder
+BACKUP_NAME = re.compile(r'^\d{4}-\d{2}-\d{2}_\d{6}$')
 # icons of the categories the plugin creates: file in the plugin -> file in Calibre's tb_icons
 CATEGORY_ICONS = {core.CAT_MENTIONED: 'images/mentionnes.png', core.CAT_PAST: 'images/relations_passees.png',
                   core.CAT_FRIENDSHIP: 'images/amities.png', core.CAT_REFERENCES: 'images/references.png',
@@ -116,7 +117,8 @@ def set_missing_icons(gui, action, names):
 def backup(db):
     '''A copy of what a library pass changes, before it writes: the database (tags, word counts,
     user categories), the Tag browser's icons and the plugin's settings. Returns the folder.'''
-    folder = os.path.join(BACKUPS, datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S'))
+    root = prefs['backup_folder'] or prefs.defaults['backup_folder']
+    folder = os.path.join(root, datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S'))
     os.makedirs(folder)
     with db.write_lock:
         db.backend.backup_database(os.path.join(folder, 'metadata.db'))
@@ -129,9 +131,10 @@ def backup(db):
     settings = os.path.join(config_dir, 'plugins', 'fanfic_tagger.json')
     if os.path.exists(settings):
         shutil.copy2(settings, folder)
-    old = sorted(d for d in os.listdir(BACKUPS) if os.path.isdir(os.path.join(BACKUPS, d)))
-    for d in old[:-BACKUPS_KEPT]:
-        shutil.rmtree(os.path.join(BACKUPS, d), ignore_errors=True)
+    # only the last ones are kept; nothing else in the folder is ever touched
+    old = sorted(d for d in os.listdir(root) if BACKUP_NAME.match(d) and os.path.isdir(os.path.join(root, d)))
+    for d in old[:-max(1, prefs['backups_kept'])]:
+        shutil.rmtree(os.path.join(root, d), ignore_errors=True)
     return folder
 
 
