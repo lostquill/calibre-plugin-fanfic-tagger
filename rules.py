@@ -541,7 +541,9 @@ class TagRules:
             if qualifier == qualifier.lower():
                 qualifier = ' '.join(w[:1].upper() + w[1:] for w in qualifier.split())
             qualifier = ' '.join(w.upper() if w.upper() in self.acronyms else w for w in qualifier.split())
-            return f'{qualifier} {full}'
+            # (a reference with an article loses it after a qualifier: "Supportive Golden Trio", not
+            # "Supportive The Golden Trio")
+            return f"{qualifier} {re.sub(r'(?i)^the ', '', full)}"
         return None
 
     def normalize(self, tag, characters=()):

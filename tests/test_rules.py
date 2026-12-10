@@ -435,6 +435,12 @@ class LibraryPass(unittest.TestCase):
                     'Hermione Granger/Cormac McLaggen Kind of in the Beginning'):
             self.assertFalse(r.character_sentence(tag), tag)
 
+    def test_qualifier_article(self):
+        r = rules.TagRules('The Golden Trio = Golden Trio', CHARACTERS + ['The Golden Trio'])
+        self.assertEqual(r.normalize('Supportive Golden Trio')[0], 'Supportive Golden Trio')
+        self.assertEqual(r.normalize('Permanently Broken Golden Trio')[0], 'Permanently Broken Golden Trio')
+        self.assertEqual(r.normalize('Golden Trio')[0], 'The Golden Trio')
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}
