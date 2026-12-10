@@ -640,11 +640,23 @@ class TagRules:
         low = tag.lower()
         starts_full = any(low.startswith(ref + ' ') or low.startswith(ref + "'s ") or low.startswith(ref + '’s ')
                           for ref in self.known if ' ' in ref)
-        if not starts_full and not full(words[0], words[1]):
+        short_full = (self.first_names.get(words[0].lower()) or '').split()
+        starts_short = len(short_full) > 1 and words[1].lower() == short_full[-1].lower()
+        if not starts_full and not starts_short and not full(words[0], words[1]):
             return None
-        out = []
+        out, skip = [], False
         for i, word in enumerate(words):
-            completed = full(word, words[i + 1] if i + 1 < len(words) else None)
+            if skip:
+                skip = False
+                continue
+            following = words[i + 1] if i + 1 < len(words) else None
+            # a short first name before the surname: "Theo Nott Is..." -> "Theodore Nott Is..."
+            ref = self.first_names.get(word.lower())
+            if ref and following and following.lower() == ref.split()[-1].lower() and word.lower() != ref.split()[0].lower():
+                out.append(ref)
+                skip = True
+                continue
+            completed = full(word, following)
             out.append(completed or word)
         result = ' '.join(out)
         return result if result != tag else None

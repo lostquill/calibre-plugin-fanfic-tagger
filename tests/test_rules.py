@@ -174,6 +174,8 @@ class Qualifiers(unittest.TestCase):
                          'Ron Weasley Is Not in Love with Hermione Granger Here')
         self.assertEqual(r.normalize("Draco Spoils Hermione's Cat")[0], "Draco Malfoy Spoils Hermione Granger's Cat")
         self.assertEqual(r.normalize('Ron Weasley Is a Little Shit Like Draco')[0], 'Ron Weasley Is a Little Shit Like Draco Malfoy')
+        r2 = rules.TagRules(rules.DEFAULT_ALIASES + rules.FIRST_NAMES, CHARACTERS + ['Theodore Nott'])
+        self.assertEqual(r2.normalize('Theo Nott Is a Drama Queen')[0], 'Theodore Nott Is a Drama Queen')
 
 
 class Relations(unittest.TestCase):
