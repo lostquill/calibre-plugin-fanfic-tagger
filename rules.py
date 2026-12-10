@@ -166,7 +166,7 @@ DEFAULT_ACRONYMS = 'OOC, BAMF, DILF, MILF, BD, AU, OC, OFC, OMC, PTSD, HEA, POV,
 # kinds of change, as counted in the report
 KIND_ALIAS, KIND_MENTION, KIND_PAST, KIND_PRECISION, KIND_QUALIFIER, KIND_ORDER, KIND_TYPE, KIND_RELATION = (
     'alias', 'mention', 'past', 'precision', 'qualifier', 'order', 'type', 'relation')
-KIND_FREEFORM, KIND_CASE, KIND_POV, KIND_REMOVED = 'freeform', 'case', 'pov', 'removed'
+KIND_FREEFORM, KIND_CASE, KIND_POV, KIND_REMOVED, KIND_FANDOM = 'freeform', 'case', 'pov', 'removed', 'fandom'
 # AO3's mark of a tag that is not one of its own: it adds nothing to what the tag says
 FREEFORM = ' - freeform'
 KIND_LABELS = {KIND_ALIAS: 'variante remplacée (table d\'alias)', KIND_MENTION: 'mention normalisée',
@@ -174,7 +174,8 @@ KIND_LABELS = {KIND_ALIAS: 'variante remplacée (table d\'alias)', KIND_MENTION:
                KIND_QUALIFIER: 'nom complété après un qualificatif', KIND_ORDER: 'ordre des noms d\'une relation',
                KIND_TYPE: 'tag du plugin renommé (type, longueur)', KIND_RELATION: 'noms d\'une relation par la table d\'alias',
                KIND_FREEFORM: 'suffixe « - Freeform » retiré', KIND_CASE: 'majuscule à chaque mot',
-               KIND_POV: 'point de vue écrit « POV Nom complet »', KIND_REMOVED: 'tag retiré des livres'}
+               KIND_POV: 'point de vue écrit « POV Nom complet »', KIND_REMOVED: 'tag retiré des livres',
+               KIND_FANDOM: 'fandom ajouté à un livre resté sans fandom'}
 # what makes a sentence about a character an author's note: the author or the reader in it, the story
 # itself, a promise, a wink ("Theo Will Not Die I Promise", "Ron Is Dead to Us", "Arse in This Story")
 _READER_ADDRESS = re.compile(

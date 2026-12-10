@@ -466,6 +466,20 @@ class LibraryPass(unittest.TestCase):
             self.assertEqual(r.normalize(tag)[0], 'Alternate Universe - War', tag)
         self.assertEqual(r.normalize('Alternate Universe - Muggle'), ('Alternate Universe - Muggle', None))
 
+    def test_false_fandoms(self):
+        r = rules.TagRules('Dramione = Dramione - Fandom | Hermione/Draco - Fandom\nDraco Malfoy = Draco Malfoy - Fandom', CHARACTERS)
+        books = [{'id': 1, 'title': 'A', 'authors': '', 'tags': ['Dramione - Fandom', 'Draco Malfoy - Fandom'], 'words': None},
+                 {'id': 2, 'title': 'B', 'authors': '', 'tags': ['Harry Potter - J. K. Rowling', 'Hermione/Draco - Fandom',
+                                                                 'Dramione'], 'words': None}]
+        cats = {'Univers': ['Harry Potter - J. K. Rowling', 'Dramione - Fandom', 'Draco Malfoy - Fandom',
+                            'Hermione/Draco - Fandom'], 'Ship': ['Dramione'], 'Featuring': ['Draco Malfoy']}
+        names = core.category_names({})
+        p = library_pass.plan(books, cats, r, names, names, {'short_max': 50000, 'long_max': 250000})
+        after = {b['id']: b['after'] for b in p['books']}
+        self.assertEqual(after[1], ['Dramione', 'Draco Malfoy', 'Harry Potter - J. K. Rowling'])   # left without fandom
+        self.assertEqual(after[2], ['Harry Potter - J. K. Rowling', 'Dramione'])                   # already has one
+        self.assertNotIn('Dramione - Fandom', p['categories']['Univers'])
+
     def test_merge_earlier_name(self):
         lp = library_pass
         cats = {'Ex': ['A/B (past)'], 'Relations passées': ['Divorced C & D', 'A/B (past)'], 'Trope': []}

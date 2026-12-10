@@ -557,6 +557,8 @@ CAT_CHARACTERS, CAT_TRAITS, CAT_RELATIONS, CAT_MENTIONED, CAT_PAST = 'characters
 CAT_FRIENDSHIP = 'friendship'
 CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS = 'references', 'magic', 'themes', 'format', 'credits'
 CAT_GENRE = 'genre'
+# the fandom given to a book left without any (its only fandom tag was a false one)
+DEFAULT_FANDOM = 'Harry Potter - J. K. Rowling'
 # the categories the plugin creates when it files a first tag in them (the others must exist)
 CREATED_ROLES = (CAT_MENTIONED, CAT_PAST, CAT_FRIENDSHIP, CAT_REFERENCES, CAT_MAGIC, CAT_THEMES, CAT_FORMAT, CAT_CREDITS,
                  CAT_GENRE)

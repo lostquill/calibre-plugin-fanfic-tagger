@@ -306,6 +306,9 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
             return renamed.get(found, found)
     result, all_tags, all_changes = [], set(), []
     usage = collections.Counter()
+    # a book whose only fandom was a false one ("Dramione - Fandom") gets the library's fandom
+    universe = {t.lower() for t in categories.get(names.get(core.CAT_UNIVERSE), [])}
+    fandom = prefs.get('default_fandom', core.DEFAULT_FANDOM)
     counts = collections.Counter()
     skip = set(skip)
     for book in books:
@@ -332,6 +335,10 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
                 length = ('', wanted)
         if length:
             tags = [t for t in tags if t.lower() not in lengths] + [length[1]]
+        lost = [old for old, new, _ in changes if old.lower() in universe and (new or '').lower() not in universe]
+        if lost and fandom and not any(t.lower() in universe for t in tags):
+            tags = tags + [fandom]
+            changes = changes + [(', '.join(lost), fandom, 'fandom')]
         all_tags.update(tags)
         usage.update(tags)
         all_changes.extend(changes)
