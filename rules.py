@@ -608,32 +608,40 @@ class TagRules:
         return t, (kind if t != tag else None)
 
     def _full_subject(self, tag):
-        '''A sentence whose subject is a character's first name gets the full name: "Theo Is His Own Trigger
-        Warning" -> "Theodore Nott Is His Own Trigger Warning", "Hermione and Draco Are Idiots" -> "Hermione
-        Granger and Draco Malfoy Are Idiots", "Draco's Veela..." -> "Draco Malfoy's Veela...". None otherwise.'''
+        '''A sentence about a character gets every first name in full: "Theo Is His Own Trigger Warning" ->
+        "Theodore Nott Is His Own Trigger Warning", "Ron Weasley Is Not in Love with Hermione Here" -> "... with
+        Hermione Granger Here", "Draco's Veela..." -> "Draco Malfoy's Veela...". The sentence must begin with a
+        character (a first name or a full name); None otherwise.'''
         words = tag.split()
         if len(words) < 3 or '/' in tag or ' & ' in tag or tag.lower() in self.protected:
             return None
 
         def full(word, following):
-            m = re.match(r"^(.+?)(['’]s)?$", word)
-            name, possessive = m.group(1), m.group(2) or ''
+            m = re.match(r"^(\W*)(.+?)(['’]s)?(\W*)$", word)
+            if not m:
+                return None
+            lead, name, possessive, trail = m.group(1), m.group(2), m.group(3) or '', m.group(4)
             ref = self.first_names.get(name.lower())
             # (already the full name: "Draco Malfoy Is...")
             after = re.sub(r"\W", '', re.sub(r"['’]s\W*$", '', following or '')).lower()
-            if not ref or after in [w.lower() for w in ref.split()[1:]]:
+            # (already the full name: "Draco Malfoy Is...", or a part of another one: "James Sirius Potter")
+            if not ref or after in [w.lower() for w in ref.split()[1:]] or (after and after in surnames):
                 return None
-            return ref + possessive
+            return lead + ref + possessive + trail
 
-        first = full(words[0], words[1])
-        if not first:
+        surnames = {ref.split()[-1] for ref in self.known if ' ' in ref}
+
+        low = tag.lower()
+        starts_full = any(low.startswith(ref + ' ') or low.startswith(ref + "'s ") or low.startswith(ref + '’s ')
+                          for ref in self.known if ' ' in ref)
+        if not starts_full and not full(words[0], words[1]):
             return None
-        rest = words[1:]
-        if len(rest) >= 2 and rest[0].lower() in ('and', '&'):
-            second = full(rest[1], rest[2] if len(rest) > 2 else None)
-            if second:
-                rest = [rest[0], second] + rest[2:]
-        return ' '.join([first] + rest)
+        out = []
+        for i, word in enumerate(words):
+            completed = full(word, words[i + 1] if i + 1 < len(words) else None)
+            out.append(completed or word)
+        result = ' '.join(out)
+        return result if result != tag else None
 
     def _pov(self, tag):
         '''"POV <full name>" for the point of view of a known character, or None ("Eventual Draco POV",

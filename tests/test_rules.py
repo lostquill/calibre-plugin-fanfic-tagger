@@ -162,13 +162,18 @@ class Qualifiers(unittest.TestCase):
             self.assertEqual(r.normalize(tag), (tag, None), tag)
 
     def test_sentence_subject_full_name(self):
-        # a sentence whose subject is a first name gets the full name; the rest is left as written
+        # a sentence about a character gets its first names in full
         r = make()
-        self.assertEqual(r.normalize('Draco saves Hermione')[0], 'Draco Malfoy saves Hermione')
+        self.assertEqual(r.normalize('Draco saves Hermione')[0], 'Draco Malfoy saves Hermione Granger')
         self.assertEqual(r.normalize('Hermione Becomes a Malfoy')[0], 'Hermione Granger Becomes a Malfoy')
         self.assertEqual(r.normalize("Draco's Veela Is a Bit of a Perv")[0], "Draco Malfoy's Veela Is a Bit of a Perv")
         self.assertEqual(r.normalize('Hermione and Draco Are Idiots')[0], 'Hermione Granger and Draco Malfoy Are Idiots')
         self.assertEqual(r.normalize('Astoria Greengrass Bashing')[0], 'Astoria Greengrass Bashing')
+        # every first name of the sentence, not only its subject
+        self.assertEqual(r.normalize('Ron Weasley Is Not in Love with Hermione Here')[0],
+                         'Ron Weasley Is Not in Love with Hermione Granger Here')
+        self.assertEqual(r.normalize("Draco Spoils Hermione's Cat")[0], "Draco Malfoy Spoils Hermione Granger's Cat")
+        self.assertEqual(r.normalize('Ron Weasley Is a Little Shit Like Draco')[0], 'Ron Weasley Is a Little Shit Like Draco Malfoy')
 
 
 class Relations(unittest.TestCase):

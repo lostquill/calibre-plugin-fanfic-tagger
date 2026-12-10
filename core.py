@@ -784,6 +784,10 @@ _AUTHOR_NOTE = re.compile(
     r"\bfirst (fic|fanfic|work)\b|\bplease (read|comment|enjoy|be kind)\b|\benjoy\b!?$|\bhope you (like|enjoy)\b)")
 
 
+# what a note about the ending promises ("I Swear It's a HEA", "I SWEAR IT'S DRAMIONE ENDGAME")
+_ENDING_PROMISE = re.compile(r'(?i)(\bh\.?e\.?a\.?s?\b|happy ending|happily ever after|\bendgame\b)')
+
+
 def is_author_note(tag):
     '''A tag that is surely an author's note to the reader, whatever AO3 field it was written in.
     A warning or a description in a chatty tone is not one ("Infidelity If You Squint").'''
@@ -880,6 +884,9 @@ class CategoryGuesser:
             return role
         if low in self.own:
             return self.own[low]
+        # a promise about the ending, however chatty, says how it ends ("I Swear It's a HEA")
+        if is_author_note(tag) and _ENDING_PROMISE.search(tag):
+            return CAT_ENDING
         # an author's note, whatever field it was written in (before the fields and the variants)
         if is_author_note(tag):
             return CAT_NOTES

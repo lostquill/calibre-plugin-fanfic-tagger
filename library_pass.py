@@ -132,6 +132,9 @@ def author_notes(categories, all_tags, names, rules=None, kept=()):
         # (a cited or past tag keeps its form and its category, whatever its tone)
         if notes in cats or tag.lower() in kept or (rules is not None and rules.role(tag)):
             continue
+        # (a promise about the ending filed with the endings stays there: "I Swear It's a HEA")
+        if names[core.CAT_ENDING] in cats and (core._ENDING.search(tag) or core._ENDING_PROMISE.search(tag)):
+            continue
         if core.is_author_note(tag):
             (doubtful if keep & set(cats) else proposed).append((tag, cats))
         elif core.is_author_comment(tag) and odd & set(cats):

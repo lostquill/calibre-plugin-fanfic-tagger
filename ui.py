@@ -328,10 +328,10 @@ class FanficTaggerAction(InterfaceAction):
         no_place = [renames.get(t, t) for t, c in targets.items() if not c and t in unranged]
         if no_place:
             db.set_pref(PASS_REFUSED_PREF, sorted(set(refused) | set(no_place), key=str.lower))
-        # a tag that looks like an author's note and was given a place, in either tab: decided, not
-        # proposed again (sent back to where it already is, it is simply left there)
+        # a tag shown as a possible author's note is decided once the preview is applied: ticked, it goes
+        # where chosen; left unticked, it stays where it is. Either way it is not proposed again.
         where = dict(plan['author_notes'] + plan['author_notes_doubtful'])
-        decided = {t for t in notes} | {t for t in targets if t in where}
+        decided = {t for t, _, _ in d.notes} | {t for t in notes} | {t for t in targets if t in where}
         if decided:
             db.set_pref(NOTES_KEPT_PREF, sorted(set(kept) | {renames.get(t, t) for t in decided}, key=str.lower))
         notes = {t: c for t, c in notes.items() if not (c in where.get(t, ()) and t not in renames)}
