@@ -2,7 +2,7 @@
 # "Fanfic Tagger" plugin: its windows. The text shown to the user is in French.
 
 from qt.core import (
-    QBrush, QColor, QComboBox, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, Qt, QTableWidget,
+    QBrush, QColor, QComboBox, QDialog, QDialogButtonBox, QLabel, QLineEdit, QPlainTextEdit, Qt, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -129,11 +129,37 @@ class SimilarTable(QTableWidget):
         return merges, kept
 
 
-def page(widget, text):
-    '''A tab: a line of explanation above a widget.'''
+def search_box(table, parent):
+    '''A field that shows only the rows of the table holding what is typed, in any column (the text of
+    a list too: a category in "Vers", a choice in "Proche de").'''
+    box = QLineEdit(parent)
+    box.setPlaceholderText('Rechercher dans la liste…')
+    box.setClearButtonEnabled(True)
+
+    def show(text):
+        text = text.strip().lower()
+        for row in range(table.rowCount()):
+            cells = []
+            for col in range(table.columnCount()):
+                item, widget = table.item(row, col), table.cellWidget(row, col)
+                if item is not None:
+                    cells.append(item.text())
+                if isinstance(widget, QComboBox):
+                    cells.append(widget.currentText())
+            table.setRowHidden(row, bool(text) and text not in ' '.join(cells).lower())
+
+    box.textChanged.connect(show)
+    return box
+
+
+def page(widget, text=''):
+    '''A tab: a line of explanation above a list, with its search field.'''
     w = QWidget()
     v = QVBoxLayout(w)
-    v.addWidget(label(text, w))
+    if text:
+        v.addWidget(label(text, w))
+    if isinstance(widget, QTableWidget):
+        v.addWidget(search_box(widget, w))
     v.addWidget(widget)
     return w
 
@@ -216,10 +242,11 @@ class PreviewDialog(QDialog):
         self.similar = SimilarTable(similar, self) if similar else None
         if self.similar:
             tabs = QTabWidget(self)
-            tabs.addTab(t, f'Livres ({len(rows)})')
+            tabs.addTab(page(t), f'Livres ({len(rows)})')
             tabs.addTab(page(self.similar, SIMILAR_HELP), f'Tags proches ({len(similar)})')
             l.addWidget(tabs)
         else:
+            l.addWidget(search_box(t, self))
             l.addWidget(t)
         l.addWidget(buttons(self, 'Appliquer', 'Annuler'))
         self.resize(1450, min(820, 200 + 34 * max(len(rows), 8 if similar else 0)))
@@ -292,6 +319,7 @@ class CategoriesDialog(QDialog):
         t.setColumnWidth(4, min(200, max(90, t.columnWidth(4))))
         t.setColumnWidth(5, 200)
         t.horizontalHeader().setStretchLastSection(True)
+        l.addWidget(search_box(t, self))
         l.addWidget(t)
         l.addWidget(buttons(self, 'Ranger', 'Plus tard'))
         self.resize(1100, min(820, 170 + 34 * len(items)))
@@ -334,7 +362,7 @@ class LibraryPassDialog(QDialog):
         t.setColumnWidth(2, min(160, t.columnWidth(2)))
         t.setColumnWidth(3, min(520, t.columnWidth(3)))
         t.horizontalHeader().setStretchLastSection(True)
-        tabs.addTab(t, f'Livres ({len(books)})')
+        tabs.addTab(page(t), f'Livres ({len(books)})')
         self.categories = sorted(plan['categories'], key=str.lower)
         notes_name = plan['names'][core.CAT_NOTES]
         # the categories: each move can go elsewhere, each tag can be renamed
@@ -432,11 +460,7 @@ class LibraryPassDialog(QDialog):
         sync(lambda: table.item(other[1], col).setText(item.text()))
 
     def tab(self, widget, text):
-        page = QWidget()
-        v = QVBoxLayout(page)
-        v.addWidget(label(text, page))
-        v.addWidget(widget)
-        return page
+        return page(widget, text)
 
     def category_box(self, parent, current):
         '''A list of the categories, in which a new one can be typed (it is then created), and
