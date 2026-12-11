@@ -285,13 +285,14 @@ def chained(moves):
 
 
 def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(), guess=None, kept_notes=(),
-         refused=(), similar_kept=(), assigned=None, merges_ahead=None):
+         refused=(), similar_kept=(), assigned=None, merges_ahead=None, urls=None):
     '''What the pass would do. books: [{'id', 'title', 'authors', 'tags', 'words', 'chapters'}] (every
     book of the library); categories: {name: [tags]}; names: {role: wanted name}; applied: {role:
     name in Calibre}; counted: {book id: (words, language, by default)} for the books without words.
     skip: ids of the books left as they are (unticked in the preview); guess: see file_tags;
     kept_notes: tags that look like authors' notes, left where they are on purpose; refused: tags left
-    in no category on purpose; similar_kept: tags kept as they are though close to another.
+    in no category on purpose; similar_kept: tags kept as they are though close to another; urls: {book
+    id: (address, site) or (None, None)} for the books without a "url" identifier, read in their file.
     Returns a dict: 'books' (those with something to write), 'renames', 'categories', 'moves', 'counts'.'''
     core = _core()
     counted = counted or {}
@@ -342,13 +343,21 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
         all_tags.update(tags)
         usage.update(tags)
         all_changes.extend(changes)
-        if changes or words_new or length:
+        # the address of the work, for a fanfic without one (a published book's shop is not a source)
+        url_new, site = (urls or {}).get(book['id'], (None, None))
+        if book['id'] in (urls or {}) and core.TYPE_BOOK.lower() not in {t.lower() for t in tags}:
+            counts['url_site:' + site if url_new else 'url_none'] += 1
+        else:
+            url_new = None
+        if changes or words_new or length or url_new:
             for _, _, kind in changes:
                 counts[kind] += 1
             counts['words'] += bool(words_new)
             counts['length'] += bool(length)
             counts['default_language'] += bool(note)
-            result.append(dict(book, after=tags, changes=changes, words_new=words_new, length=length, note=note))
+            counts['url'] += bool(url_new)
+            result.append(dict(book, after=tags, changes=changes, words_new=words_new, length=length, note=note,
+                               url_new=url_new))
     cats, moves = file_tags(categories, all_tags, all_changes, rules, names, guess)
     notes, notes_doubtful = author_notes(cats, all_tags, names, rules, kept_notes)
     noted = {t.lower() for t, _ in notes + notes_doubtful}

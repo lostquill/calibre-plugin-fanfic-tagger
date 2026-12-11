@@ -261,6 +261,10 @@ class FanficTaggerAction(InterfaceAction):
                           'tags': list(db.field_for('tags', book_id)),
                           'words': db.field_for(col, book_id) if col else None,
                           'chapters': db.field_for(chapters_col, book_id) if chapters_col else None})
+        # the fanfics without the address of their work: the one their file gives
+        urls = self.urls_of(db, books)
+        if urls is None:
+            return
         # the books without a word count: their front page's, failing it their text counted
         counted = {}
         missing = [b for b in books if col and not b['words']]
@@ -288,7 +292,8 @@ class FanficTaggerAction(InterfaceAction):
         refused = db.pref(PASS_REFUSED_PREF, []) or []
         similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
         plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
-                                 refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'])
+                                 refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
+                                 urls=urls)
         if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
                 and not plan['similar']:
             # (the icons and the names are still made right: a pass may have stopped before them)
@@ -311,7 +316,8 @@ class FanficTaggerAction(InterfaceAction):
         if renames or skipped:
             plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
                                      guess=guess, kept_notes=kept, refused=refused,
-                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'])
+                                     similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
+                                     urls=urls)
         # a category decided ahead (tag_roles) and changed in the preview: the new choice lasts
         roles, by_name = dict(prefs['tag_roles']), {v: k for k, v in names.items()}
         for t, c in targets.items():
@@ -347,8 +353,11 @@ class FanficTaggerAction(InterfaceAction):
                                 det_msg=traceback.format_exc(), show=True)
         tags = {b['id']: b['after'] for b in plan['books'] if b['after'] != b['tags']}
         words = {b['id']: b['words_new'] for b in plan['books'] if b['words_new']}
+        addresses = self.with_url(db, {b['id']: b['url_new'] for b in plan['books'] if b.get('url_new')})
         if tags:
             db.set_field('tags', tags)
+        if addresses:
+            db.set_field('identifiers', addresses)
         if words and col:
             db.set_field(col, words)
         changed = {c: t for c, t in plan['categories'].items() if t != plan['categories_before'].get(c)}
@@ -356,8 +365,8 @@ class FanficTaggerAction(InterfaceAction):
             write_categories(self.gui, changed, plan['renames'])
         set_missing_icons(self.gui, self, names)
         prefs['category_names_applied'] = dict(names)
-        if tags or words:
-            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words))
+        if tags or words or addresses:
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words) | set(addresses))
         self.gui.tags_view.recount()
         report = self.report(plan, saved)
         journal(['toute la bibliothèque : ' + line for line in report.split('\n')])
@@ -374,11 +383,48 @@ class FanficTaggerAction(InterfaceAction):
                 lines.append(f"{b['title']} : {b['words_new']} mots" + (f" ({b['note']})" if b['note'] else ''))
             if b['length']:
                 lines.append(f"{b['title']} : longueur {b['length'][0] or '—'} → {b['length'][1]}")
+            if b.get('url_new'):
+                lines.append(f"{b['title']} : adresse {b['url_new']}")
         for old, new in plan['renames']:
             lines.append(f'catégorie renommée : {old} → {new}')
         for tag, source, target in plan['moves']:
             lines.append(f'catégorie : {tag} {source or "—"} → {target or "(retiré)"}')
         return '\n'.join(lines)
+
+    def urls_of(self, db, books):
+        '''{book id: (address, site) or (None, None)} for the books that are not published ones
+        (Ebook) and have no "url" identifier: the address their EPUB (failing it, their MOBI) gives.
+        None if the user cancelled.'''
+        book_type = core.TYPE_BOOK.lower()
+        missing = [b for b in books if book_type not in {t.lower() for t in b['tags']}
+                   and not (db.field_for('identifiers', b['id']) or {}).get('url')]
+        urls = {}
+        if not missing:
+            return urls
+        progress = QProgressDialog('Recherche de l\'adresse des œuvres…', 'Annuler', 0, len(missing), self.gui)
+        progress.setWindowTitle(NAME)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        for n, b in enumerate(missing):
+            progress.setValue(n)
+            progress.setLabelText(b['title'])
+            QApplication.processEvents()
+            if progress.wasCanceled():
+                return None
+            _, info = self.read_book(db, b['id'])
+            urls[b['id']] = (info['url'], info['url_site']) if info else (None, None)
+        progress.setValue(len(missing))
+        return urls
+
+    def with_url(self, db, addresses):
+        '''{book id: identifiers} with the address added to those that have none yet.'''
+        result = {}
+        for book_id, url in addresses.items():
+            ids = dict(db.field_for('identifiers', book_id) or {})
+            if url and not ids.get('url'):
+                ids['url'] = url
+                result[book_id] = ids
+        return result
 
     def words_of(self, db, book_id, tags):
         '''(words, language, by default) for a book without a word count: a fanfic's front page
@@ -470,6 +516,11 @@ class FanficTaggerAction(InterfaceAction):
             publisher = core.missing_publisher(mi.publisher, result['type'], prefs['default_publisher'])
             if publisher:
                 result['notes'].append(f'éditeur ajouté : {publisher}')
+            # the address of the work, for a fic that has none yet
+            if (mi.identifiers or {}).get('url'):
+                result['url'] = None
+            elif result.get('url'):
+                result['notes'].append(f"adresse ajoutée : {result['url']}")
             tag_fields = dict(info['tag_fields']) if info else {}
             characters = [t for t in existing['tags'] if tag_fields.get(t.lower()) == 'characters']
             normalized, changes = lr.rules.normalize_tags(existing['tags'], characters)
@@ -513,7 +564,7 @@ class FanficTaggerAction(InterfaceAction):
         merged = {t.lower(): new for t, new in merges.items()}
         col = self.words_column(db)
         columns = self.chapter_columns(db)
-        tags, words, publishers = {}, {}, {}
+        tags, words, publishers, addresses = {}, {}, {}, {}
         values = {key: {} for key in columns}
         books = []  # (final tags, AO3 fields, replacements) of each book, for the categories
         lines = []
@@ -532,6 +583,9 @@ class FanficTaggerAction(InterfaceAction):
             if publisher:
                 publishers[row['id']] = publisher
             res = row['result']
+            # (not for a book typed as published in the preview)
+            if res.get('url') and chosen['type'] != core.TYPE_BOOK:
+                addresses[row['id']] = res['url']
             if col and res['words_exact'] and core.is_new(res['words'], db.field_for(col, row['id'])):
                 words[row['id']] = res['words']
             for key, column in columns.items():
@@ -543,7 +597,10 @@ class FanficTaggerAction(InterfaceAction):
             db.set_field(col, words)
         if publishers:
             db.set_field('publisher', publishers)
-        changed = set(tags) | set(words) | set(publishers)
+        addresses = self.with_url(db, addresses)
+        if addresses:
+            db.set_field('identifiers', addresses)
+        changed = set(tags) | set(words) | set(publishers) | set(addresses)
         for key, column in columns.items():
             if values[key]:
                 db.set_field(column, values[key])

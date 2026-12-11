@@ -468,6 +468,18 @@ class LibraryPass(unittest.TestCase):
             self.assertEqual(r.normalize(tag)[0], 'Alternate Universe - War', tag)
         self.assertEqual(r.normalize('Alternate Universe - Muggle'), ('Alternate Universe - Muggle', None))
 
+    def test_pass_urls(self):
+        r = rules.TagRules('', CHARACTERS)
+        books = [{'id': 1, 'title': 'A', 'authors': '', 'tags': ['Fanfiction'], 'words': None},
+                 {'id': 2, 'title': 'B', 'authors': '', 'tags': ['Ebook'], 'words': None},
+                 {'id': 3, 'title': 'C', 'authors': '', 'tags': ['Fanfiction'], 'words': None}]
+        urls = {1: ('https://archiveofourown.org/works/1', 'AO3'), 2: ('https://archiveofourown.org/works/2', 'AO3'),
+                3: (None, None)}
+        names = core.category_names({})
+        p = library_pass.plan(books, {}, r, names, names, {'short_max': 50000, 'long_max': 250000}, urls=urls)
+        self.assertEqual([(b['id'], b['url_new']) for b in p['books']], [(1, 'https://archiveofourown.org/works/1')])
+        self.assertEqual((p['counts']['url'], p['counts']['url_site:AO3'], p['counts']['url_none']), (1, 1, 1))
+
     def test_false_fandoms(self):
         r = rules.TagRules('Dramione = Dramione - Fandom | Hermione/Draco - Fandom\nDraco Malfoy = Draco Malfoy - Fandom', CHARACTERS)
         books = [{'id': 1, 'title': 'A', 'authors': '', 'tags': ['Dramione - Fandom', 'Draco Malfoy - Fandom'], 'words': None},

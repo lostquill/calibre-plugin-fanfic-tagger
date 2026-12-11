@@ -20,6 +20,8 @@ Select books, click **Fanfic Tagger**, and a preview window shows the tags propo
 
 Tags are added next to the ones the book already has. The site's own tags (`Explicit`, `Mature`…) are never removed. Running the plugin again on a book only replaces its own earlier tag within a family, for example `Short` by `Novel` once a fic has grown.
 
+The address of the work goes in Calibre's `url` identifier when a fic has none: from the OPF's `dc:source` (then its `dc:identifier`), AO3's "Posted originally on the Archive of Our Own at…", the first link to a work on the page that describes the fic, then the first such link in the first pages. Sites: AO3, FanFiction.net, FictionPress, Wattpad, LiveJournal, Dreamwidth, Granger Enchanted, harrypotterfanfiction.com, Dramione.org, Ficbook, Restricted Section, Quotev. The address is written in https, without chapter nor parameter (`https://archiveofourown.org/works/123`, `https://www.fanfiction.net/s/123`). An existing address is never replaced, and a published book (`Ebook`) never gets one. This is done when tagging (and so after an import) and by the library pass.
+
 A default publisher can be set for books: a book tagged `Book` that has no publisher gets it, and an existing publisher is never replaced. The setting is empty by default, which leaves publishers alone.
 
 ## Custom columns

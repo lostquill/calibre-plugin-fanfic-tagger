@@ -176,6 +176,28 @@ class ReadEpub(unittest.TestCase):
         _, r = self.tags({'a.xhtml': ao3_preface(published='2012-03-04')}, existing={'tags': ['Modern Fic']})
         self.assertEqual(r['era'], 'Old Fic')                           # more recent than the site's date: corrected
 
+    def test_source_url(self):
+        ao3 = ('<p>Posted originally on the <a href="http://archiveofourown.org/">Archive of Our Own</a> at '
+               '<a href="http://archiveofourown.org/works/123">http://archiveofourown.org/works/123</a>.</p>'
+               '<p>Translation: <a href="https://ficbook.net/readfic/999">here</a></p>')
+        self.assertEqual(core.source_url([ao3]), ('https://archiveofourown.org/works/123', 'AO3'))
+        # the OPF first; a Wattpad address in an identifier
+        opf = '<dc:source>https://www.wattpad.com</dc:source><dc:identifier>urn:uri:https://www.wattpad.com/story/72316036-a-coeurs</dc:identifier>'
+        self.assertEqual(core.source_url([ao3], opf), ('https://www.wattpad.com/story/72316036', 'Wattpad'))
+        # no chapter, no parameter but the story's number
+        for link, url in [('https://archiveofourown.org/works/41354757/chapters/103699902?view_adult=true', 'https://archiveofourown.org/works/41354757'),
+                          ('http://m.fanfiction.net/s/6827758/1/Title', 'https://www.fanfiction.net/s/6827758'),
+                          ('http://grangerenchanted.com/enchant/viewstory.php?chapter=2&amp;sid=1278', 'https://grangerenchanted.com/enchant/viewstory.php?sid=1278'),
+                          ('https://harrypotterfanfiction.com/viewstory.php?psid=261603', 'https://harrypotterfanfiction.com/viewstory.php?psid=261603'),
+                          ('http://captainraychill.livejournal.com/60917.html?thread=1', 'https://captainraychill.livejournal.com/60917.html')]:
+            self.assertEqual(core.work_url(link)[0], url)
+        # a link that is not a work's page
+        self.assertIsNone(core.work_url('https://archiveofourown.org/users/someone'))
+        self.assertEqual(core.source_url(['<a href="https://www.tumblr.com/x">x</a>']), (None, None))
+        # a published book: no address
+        info = dict(core.empty_info(), url='https://archiveofourown.org/works/1', url_site='AO3')
+        self.assertIsNone(core.compute_tags(info, {'tags': [], 'publisher': 'Penguin'}, PREFS)['url'])
+
     def test_other_fanfiction_archives(self):
         for publisher in ('Internet Archives', 'LiveJournal', 'Granger Enchanted', 'harrypotterfanfiction.com'):
             _, r = self.tags({'a.xhtml': '<html><body><p>text</p></body></html>'}, existing={'publisher': publisher})

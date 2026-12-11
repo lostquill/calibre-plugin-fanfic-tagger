@@ -125,7 +125,67 @@ def _int(s):
 def empty_info():
     return {'source': None, 'rating': None, 'relationships': [], 'relationships_certain': True, 'keywords': [],
             'year': None, 'words': None, 'chapters': None, 'chapters_planned': None, 'complete': None,
-            'tag_fields': {}}
+            'tag_fields': {}, 'url': None, 'url_site': None}
+
+
+# the page of a work on the sites fics come from: (site, pattern, address written from the match);
+# the address keeps only what names the work (no chapter, no parameter but the story's number)
+SOURCE_SITES = [
+    ('AO3', r'archiveofourown\.org/(?:collections/[^/\s]+/)?works/(\d+)', 'https://archiveofourown.org/works/{0}'),
+    ('FanFiction.net', r'fanfiction\.net/s/(\d+)', 'https://www.fanfiction.net/s/{0}'),
+    ('FictionPress', r'fictionpress\.com/s/(\d+)', 'https://www.fictionpress.com/s/{0}'),
+    ('Wattpad', r'wattpad\.com/story/(\d+)', 'https://www.wattpad.com/story/{0}'),
+    ('LiveJournal', r'([\w-]+)\.livejournal\.com/(\d+)\.html', 'https://{0}.livejournal.com/{1}.html'),
+    ('Dreamwidth', r'([\w-]+)\.dreamwidth\.org/(\d+)\.html', 'https://{0}.dreamwidth.org/{1}.html'),
+    ('Granger Enchanted', r'grangerenchanted\.com/enchant/viewstory\.php\?(?:[^\s"\'<>#]*?&(?:amp;)?)?sid=(\d+)',
+     'https://grangerenchanted.com/enchant/viewstory.php?sid={0}'),
+    ('HarryPotterFanFiction', r'harrypotterfanfiction\.com/viewstory\.php\?(?:[^\s"\'<>#]*?&(?:amp;)?)?psid=(\d+)',
+     'https://harrypotterfanfiction.com/viewstory.php?psid={0}'),
+    ('Dramione.org', r'dramione\.org/viewstory\.php\?(?:[^\s"\'<>#]*?&(?:amp;)?)?sid=(\d+)',
+     'https://www.dramione.org/viewstory.php?sid={0}'),
+    ('Ficbook', r'ficbook\.net/readfic/([0-9a-f-]+)', 'https://ficbook.net/readfic/{0}'),
+    ('Restricted Section', r'restrictedsection\.org/story\.php\?(?:[^\s"\'<>#]*?&(?:amp;)?)?story=(\d+)',
+     'https://www.restrictedsection.org/story.php?story={0}'),
+    ('Quotev', r'quotev\.com/story/(\d+)', 'https://www.quotev.com/story/{0}'),
+]
+
+_LINK = re.compile(r'https?://[^\s"\'<>]+', re.I)
+_POSTED_AT = re.compile(r'(?is)Posted originally on the\s+(?:<[^>]*>\s*)*Archive of Our Own(?:\s*<[^>]*>)*\s+at\s+(?:<[^>]*>\s*)*'
+                        r'(?:<a\b[^>]*href\s*=\s*["\']([^"\']+)|(https?://\S+))')
+
+
+def work_url(link):
+    '''(address of the work, site) for a link to a work's page on a known site, or None.'''
+    link = html.unescape(link or '').strip()
+    for site, pattern, form in SOURCE_SITES:
+        m = re.search(r'(?i)^(?:urn:uri:)?https?://(?:[\w-]+\.)*' + pattern, link)
+        if m:
+            return form.format(*m.groups()), site
+    return None
+
+
+def source_url(first_pages, opf=''):
+    '''(address of the work the book was downloaded from, site), or (None, None). Looked for, in
+    order: the OPF's dc:source, its dc:identifier; AO3's "Posted originally on the Archive of Our Own
+    at"; the first link to a work on the page that describes the fic (FanFicFare's title page,
+    FicHub's...); the first link to a work in the first pages.'''
+    for tag in ('source', 'identifier'):
+        for value in re.findall(rf'(?is)<dc:{tag}\b[^>]*>(.*?)</dc:{tag}>', opf):
+            found = work_url(value)
+            if found:
+                return found
+    for h in first_pages:
+        m = _POSTED_AT.search(h)
+        found = m and work_url(m.group(1) or m.group(2))
+        if found:
+            return found
+    front = [h for h in first_pages if re.search(r'<dl\b[^>]*class="tags"', h) or re.search(FRONT_PAGE, _text(h))][:1]
+    for h in front + list(first_pages):
+        for link in _LINK.findall(html.unescape(h)):
+            found = work_url(link)
+            if found:
+                return found
+    return None, None
 
 
 def read_epub(path):
@@ -166,6 +226,7 @@ def read_markup(first_pages, opf=''):
     Also used for MOBI files, whose text Calibre extracts as one HTML page.'''
     info = empty_info()
     opf_lower = opf.lower()
+    info['url'], info['url_site'] = source_url(first_pages, opf)
 
     # --- the front page: the first of the first pages that carries the statistics
     # (searched in the plain text: some books have tags inside the words, "<b>Publi</b>shed:")
@@ -435,6 +496,8 @@ def compute_tags(info, existing, prefs):
 
     source = info['source'] or source_from_publisher(existing.get('publisher'))
     r['source'] = source
+    # the address of the work, for Calibre's "url" identifier (never for a published book)
+    r['url'], r['url_site'] = (info.get('url'), info.get('url_site')) if source else (None, None)
     r['type'] = TYPE_FANFIC if source else TYPE_BOOK
     if not source:
         # a book: its type and its length, from the words of its text (never ship, rating nor era)
