@@ -103,6 +103,57 @@ class Popularity(unittest.TestCase):
         self.assertEqual(len(r['errors']), pop.FAILURES_IN_A_ROW)
         self.assertTrue(r.get('stopped'))
 
+    def test_archive_for_the_fics_without_numbers(self):
+        import json
+        mystery = '<title>Mystery Work - Chapter 1</title>'
+        cdx = json.dumps([['timestamp', 'original'],
+                          ['20230514120000', 'https://archiveofourown.org/works/7/chapters/9'],
+                          ['20240301120000', 'https://archiveofourown.org/works/7'],
+                          ['20240301130000', 'https://archiveofourown.org/works/7/bookmarks'],
+                          ['20250101120000', 'https://archiveofourown.org/works/70']])
+        asked = []
+
+        def opener(url):
+            asked.append(url)
+            if 'cdx/search' in url:
+                return url, cdx if 'works/7&' in url else '[]'
+            if 'web.archive.org/web/20240301120000' in url:
+                return url, mystery      # already hidden on that day
+            if 'web.archive.org/web/20230514120000' in url:
+                return url, AO3_PAGE
+            if '/works/8?' in url:
+                return 'https://archiveofourown.org/users/login?restricted=true', ''
+            return url, mystery
+        works = [(7, 'Hidden', 'https://archiveofourown.org/works/7'), (8, 'Members', 'https://archiveofourown.org/works/8'),
+                 (9, 'Typed by hand', 'https://archiveofourown.org/works/9')]
+        batches = []
+        r = pop.run(works, archive_allowed=[7, 8], opener=opener, sleep=lambda s: None, delay=0, archive_delay=0,
+                    on_batch=batches.append)
+        self.assertEqual(r['archived'][7], ({'kudos': 1288, 'bookmarks': 87, 'hits': 8526, 'comments': 100}, '2023-05'))
+        self.assertEqual(r['not_archived'], [8])
+        self.assertFalse(any('works/9&' in u for u in asked))   # its numbers were typed by hand
+        self.assertFalse(any('/bookmarks' in u and 'web.archive.org/web' in u for u in asked))
+        text = pop.format_stats(r['archived'][7][0], pop.SITE_AO3, '2023-05')
+        self.assertTrue(text.endswith('· archive 2023-05') and pop.is_archived(text))
+        self.assertEqual(pop.parse_stats(text)['kudos'], 1288)
+
+    def test_written_as_it_goes(self):
+        works = [(i, f'T{i}', f'https://archiveofourown.org/works/{i}') for i in range(1, 46)]
+        batches = []
+        r = pop.run(works, opener=lambda url: (url, AO3_PAGE), sleep=lambda s: None, delay=0, on_batch=batches.append)
+        self.assertEqual([len(b['stats']) for b in batches], [19, 20])
+        self.assertEqual(len(r['stats']), 6)   # the rest, written at the end
+
+    def test_archive_down(self):
+        def opener(url):
+            if 'archive.org' in url:
+                raise OSError('503 Temporarily Offline')
+            return url, '<title>Mystery Work</title>'
+        works = [(i, f'T{i}', f'https://archiveofourown.org/works/{i}') for i in range(1, 12)]
+        r = pop.run(works, archive_allowed=range(1, 12), opener=opener, sleep=lambda s: None, delay=0, archive_delay=0)
+        self.assertTrue(r.get('archive_down'))
+        self.assertEqual(r['not_archived'], [])
+
 
 if __name__ == '__main__':
     suite = unittest.TestLoader().loadTestsFromTestCase(Popularity)

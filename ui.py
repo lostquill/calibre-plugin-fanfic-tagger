@@ -34,6 +34,10 @@ PASS_REFUSED_PREF = 'fanfic_tagger_pass_refused'
 SIMILAR_KEPT_PREF = 'fanfic_tagger_similar_kept'
 # library preference: {book id: day its AO3 page was last read for its popularity}
 POPULARITY_CHECKED_PREF = 'fanfic_tagger_popularity_checked'
+# library preference: {book id: day its copies on Internet Archive were last looked for}
+ARCHIVE_TRIED_PREF = 'fanfic_tagger_archive_tried'
+# library preference: a popularity job was cut short (Calibre closed): it goes on at the next start
+POPULARITY_PENDING_PREF = 'fanfic_tagger_popularity_pending'
 
 HTML_EXTENSIONS = ('.html', '.htm')
 # what counts as a chapter heading in an AO3 HTML download (also used for the table of contents)
@@ -140,6 +144,7 @@ class FanficTaggerAction(InterfaceAction):
     tags_changed = pyqtSignal(object)
     # (a Calibre job's end, received in the interface's thread)
     popularity_ready = pyqtSignal(object)
+    popularity_batch_ready = pyqtSignal(object)
     stats_changed = pyqtSignal()
 
     def genesis(self):
@@ -172,6 +177,7 @@ class FanficTaggerAction(InterfaceAction):
         self.tags_changed.connect(self.queue_books, type=Qt.ConnectionType.QueuedConnection)
         self.popularity_job = None
         self.popularity_ready.connect(self.popularity_done, type=Qt.ConnectionType.QueuedConnection)
+        self.popularity_batch_ready.connect(self.popularity_batch, type=Qt.ConnectionType.QueuedConnection)
         # the marks follow the "Statistiques" column, filled by hand too
         self.stars_timer = QTimer(self)
         self.stars_timer.setSingleShot(True)
@@ -187,10 +193,21 @@ class FanficTaggerAction(InterfaceAction):
 
     def initialization_complete(self):
         self.listen(self.gui.current_db)
+        self.resume_popularity()
+
+    def resume_popularity(self):
+        '''A popularity job cut short by closing Calibre goes on, a little after the start: only the fics
+        not read yet (those read are written as the job goes).'''
+        try:
+            if self.gui.current_db.new_api.pref(POPULARITY_PENDING_PREF, False):
+                QTimer.singleShot(10000, lambda: self.update_popularity(quiet=True))
+        except Exception:
+            traceback.print_exc()
 
     def library_changed(self, db):
         self.pending.clear()
         self.listen(db)
+        self.resume_popularity()
 
     def listen(self, db):
         try:
@@ -659,8 +676,9 @@ class FanficTaggerAction(InterfaceAction):
 
     def update_popularity(self, ids=None, quiet=False):
         '''The readers' numbers of the fics (FanFiction.net's from their file, AO3's from the work's page,
-        read in a Calibre job, in the background), then the marks of the whole library. ids: these books
-        only (after an import); quiet: a report only when a fic could not be read.'''
+        failing it from a copy of Internet Archive, read in a Calibre job, in the background), then the marks
+        of the whole library. ids: these books only (after an import); quiet: a report only when a fic
+        could not be read.'''
         db = self.gui.current_db.new_api
         stars_col, stats_col = self.popularity_columns(db)
         if not stars_col or not stats_col:
@@ -676,61 +694,94 @@ class FanficTaggerAction(InterfaceAction):
                             show=True)
             return
         checked = db.pref(POPULARITY_CHECKED_PREF, {}) or {}
+        tried = db.pref(ARCHIVE_TRIED_PREF, {}) or {}
         book_type = core.TYPE_BOOK.lower()
-        works, ffn = [], {}
+        works, archive_more, allowed, ffn = [], [], [], {}
         for book_id in (list(ids) if ids is not None else list(db.all_book_ids())):
             if not db.has_id(book_id) or book_type in {t.lower() for t in db.field_for('tags', book_id)}:
                 continue
             url = (db.field_for('identifiers', book_id) or {}).get('url')
             site = popularity.site_of(url)
-            if site == popularity.SITE_FFN and not db.field_for(stats_col, book_id):
+            text = db.field_for(stats_col, book_id) or ''
+            if site == popularity.SITE_FFN and not text:
                 # (FanFiction.net's numbers are those of the book's front page)
                 _, info = self.read_book(db, book_id)
                 if info and info.get('readers'):
                     ffn[book_id] = popularity.format_stats(info['readers'], site)
-            elif site == popularity.SITE_AO3 and popularity.due(checked, book_id):
-                works.append((book_id, db.field_for('title', book_id) or '', url))
+            elif site == popularity.SITE_AO3:
+                work = (book_id, db.field_for('title', book_id) or '', url)
+                # (numbers typed by hand are never replaced by those of an old copy)
+                if not text or popularity.is_archived(text):
+                    allowed.append(book_id)
+                if popularity.due(checked, book_id):
+                    works.append(work)
+                elif not text and popularity.due(tried, book_id):
+                    # read on AO3 lately without numbers (hidden, gone, for members): Internet Archive's copies
+                    archive_more.append(work)
         if ffn:
             db.set_field(stats_col, ffn)
-        if not works:
+        if not works and not archive_more:
+            db.set_pref(POPULARITY_PENDING_PREF, False)
             self.refresh_stars()
-            return self.popularity_report({'stats': {}, 'status': {}, 'errors': []}, [], ffn, quiet)
+            return self.popularity_report(popularity.empty_result(), [], [], ffn, quiet)
         from calibre.gui2.threaded_jobs import ThreadedJob
-        job = ThreadedJob('fanfic_tagger_popularity', f'{NAME} : popularité de {len(works)} fic(s) sur AO3',
-                          popularity.fetch, (works,), {}, self.popularity_ready.emit)
-        self.popularity_job = (works, ffn, quiet)
+        what = f'{len(works)} fic(s) sur AO3' + (f', {len(archive_more)} sur Internet Archive' if archive_more else '')
+        job = ThreadedJob('fanfic_tagger_popularity', f'{NAME} : popularité de {what}', popularity.run,
+                          (works, archive_more, allowed), {'on_batch': self.popularity_batch_ready.emit},
+                          self.popularity_ready.emit)
+        self.popularity_job = {'works': works, 'archive_more': archive_more, 'ffn': ffn, 'quiet': quiet,
+                               'read': 0, 'archived': set(), 'not_archived': set(), 'library': db.library_id}
+        # (a job cut short by closing Calibre goes on at its next start)
+        db.set_pref(POPULARITY_PENDING_PREF, True)
         self.gui.job_manager.run_threaded_job(job)
-        minutes = max(1, round(len(works) * popularity.AO3_DELAY / 60))
-        self.gui.status_bar.show_message(f'{NAME} : popularité de {len(works)} fic(s) lue sur AO3 en arrière-plan '
-                                         f'(environ {minutes} min)', 8000)
+        minutes = max(1, round((len(works) * popularity.AO3_DELAY + len(archive_more) * 3 * popularity.ARCHIVE_DELAY) / 60))
+        self.gui.status_bar.show_message(f'{NAME} : popularité de {what}, lue en arrière-plan (environ {minutes} min)', 8000)
 
-    def popularity_done(self, job):
-        '''The end of the job: the numbers read are written, the marks computed again.'''
-        if self.popularity_job is None:
-            return
-        works, ffn, quiet = self.popularity_job
-        self.popularity_job = None
-        if job.failed:
-            return error_dialog(self.gui, NAME, 'La lecture de la popularité sur AO3 a échoué.',
-                                det_msg=job.details, show=True)
-        result = job.result or {'stats': {}, 'status': {}, 'errors': []}
+    def popularity_batch(self, batch):
+        '''Writes what the job read so far: the numbers, the day each work was read.'''
+        state = self.popularity_job
         db = self.gui.current_db.new_api
         _, stats_col = self.popularity_columns(db)
-        if not stats_col:
+        # (another library opened meanwhile: nothing written in it)
+        if state is None or not stats_col or db.library_id != state['library']:
             return
-        written = {i: popularity.format_stats(s, popularity.SITE_AO3) for i, s in result['stats'].items() if db.has_id(i)}
+        written = {i: popularity.format_stats(s, popularity.SITE_AO3) for i, s in batch['stats'].items() if db.has_id(i)}
+        for i, (stats, when) in batch['archived'].items():
+            text = db.field_for(stats_col, i) if db.has_id(i) else None
+            if text is not None and (not text or popularity.is_archived(text)):
+                written[i] = popularity.format_stats(stats, popularity.SITE_AO3, when)
         if written:
             db.set_field(stats_col, written)
-        checked = dict(db.pref(POPULARITY_CHECKED_PREF, {}) or {})
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(written))
         today = datetime.date.today().isoformat()
-        for book_id in result['status']:
-            checked[str(book_id)] = today
-        db.set_pref(POPULARITY_CHECKED_PREF, checked)
+        for pref, ids in ((POPULARITY_CHECKED_PREF, batch['status']),
+                          (ARCHIVE_TRIED_PREF, list(batch['archived']) + list(batch['not_archived']))):
+            if ids:
+                dates = dict(db.pref(pref, {}) or {})
+                dates.update({str(i): today for i in ids})
+                db.set_pref(pref, dates)
+        state['read'] += len(batch['stats'])
+        state['archived'] |= set(batch['archived'])
+        state['not_archived'] |= set(batch['not_archived'])
+        self.stars_timer.start(1500)
+
+    def popularity_done(self, job):
+        '''The end of the job: what is left is written, the marks computed again, the report shown.'''
+        state = self.popularity_job
+        if state is None:
+            return
+        db = self.gui.current_db.new_api
+        if job.failed:
+            self.popularity_job = None
+            return error_dialog(self.gui, NAME, 'La lecture de la popularité a échoué.', det_msg=job.details, show=True)
+        result = job.result or popularity.empty_result()
+        self.popularity_batch(result)
+        self.popularity_job = None
+        if db.library_id != state['library']:
+            return
+        db.set_pref(POPULARITY_PENDING_PREF, False)
         self.refresh_stars()
-        # (a fic for members whose numbers were typed by hand is not listed again)
-        result['status'] = {i: s for i, s in result['status'].items()
-                            if not (s == popularity.RESTRICTED and db.has_id(i) and db.field_for(stats_col, i))}
-        self.popularity_report(result, works, ffn, quiet)
+        self.popularity_report(result, state['works'], state['archive_more'], state['ffn'], state['quiet'], state)
 
     def refresh_stars(self):
         '''The marks of the whole library, from the "Statistiques" column: written where they changed.'''
@@ -755,19 +806,39 @@ class FanficTaggerAction(InterfaceAction):
             db.set_field(stars_col, new)
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(new))
 
-    def popularity_report(self, result, works, ffn, quiet):
-        '''What the update did; the fics that could not be read, with their address, in a window.'''
-        by_id = {w[0]: w for w in works}
-        problems = [(by_id[i][1], by_id[i][2], popularity.STATUS_LABELS[s])
-                    for i, s in result['status'].items() if s != popularity.OK and i in by_id]
+    def popularity_report(self, result, works, archive_more, ffn, quiet, state=None):
+        '''What the update did; the fics left without numbers, with their address, in a window.'''
+        state = state or {'read': 0, 'archived': set(), 'not_archived': set()}
+        db = self.gui.current_db.new_api
+        _, stats_col = self.popularity_columns(db)
+        titles = {w[0]: w for w in works + archive_more}
+        problems = []
+        for book_id, (_, title, url) in titles.items():
+            if book_id in state['archived']:
+                continue
+            status = result['status'].get(book_id)
+            if status == popularity.OK or (status is None and book_id not in state['not_archived']):
+                continue
+            # (a fic whose numbers were typed by hand is not listed again)
+            if stats_col and db.has_id(book_id) and (db.field_for(stats_col, book_id) or '') \
+                    and not popularity.is_archived(db.field_for(stats_col, book_id)):
+                continue
+            why = popularity.STATUS_LABELS.get(status, 'sans chiffres sur AO3')
+            if book_id in state['not_archived']:
+                why += ' ; ' + popularity.NOT_ARCHIVED
+            problems.append((title, url, why))
         problems += [(title, url, f'erreur : {why}') for _, title, url, why in result['errors']]
         left = len(works) - len(result['status']) - len(result['errors'])
-        parts = [f"{len(result['stats'])} fic(s) AO3 mises à jour sur {len(works)} à lire"] if works else []
+        parts = [f"{state['read']} fic(s) AO3 mises à jour sur {len(works)} à lire"] if works else []
+        if state['archived']:
+            parts.append(f"{len(state['archived'])} fic(s) sans chiffres sur AO3 retrouvées sur Internet Archive")
         if ffn:
             parts.append(f'{len(ffn)} fic(s) FanFiction.net (chiffres de leur fichier)')
         if left > 0:
             why = f"arrêt : {result['stopped']}" if result.get('stopped') else 'tâche arrêtée'
             parts.append(f'{left} fic(s) non lues ({why}) : elles le seront à la prochaine mise à jour')
+        if result.get('archive_down'):
+            parts.append('Internet Archive ne répond pas : les fics sans chiffres y seront cherchées la prochaine fois')
         if problems:
             parts.append(f'{len(problems)} fic(s) sans chiffres, listées ci-dessous')
         text = ' ; '.join(parts) or 'Rien à mettre à jour : les chiffres de toutes les fics ont moins d\'un mois.'
