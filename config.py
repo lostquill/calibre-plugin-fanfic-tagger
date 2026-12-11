@@ -18,6 +18,9 @@ prefs.defaults['recycle'] = True           # after import, send the added EPUBs 
 prefs.defaults['words_column'] = '#words'  # custom column for the word count ('' = none)
 prefs.defaults['chapters_column'] = '#chapters'  # custom column (integer) for the published chapters
 prefs.defaults['complete_column'] = '#complete'  # custom column (yes/no): is the fic finished?
+prefs.defaults['popularity_column'] = '#popularity'  # custom column (rating): the fic's popularity, 1 to 5 stars
+prefs.defaults['stats_column'] = '#stats'  # custom column (text): its readers' numbers ("kudos 288 · bookmarks 87")
+prefs.defaults['popularity_after_import'] = True  # read the popularity of the fics just imported
 # the safety copies made before a library pass (about 12 MB each), with Calibre's other backups
 prefs.defaults['backup_folder'] = os.path.join(os.path.expanduser('~'), 'Documents', 'Sauvegardes Calibre', 'fanfic-tagger')
 prefs.defaults['backups_kept'] = 3
@@ -55,7 +58,7 @@ def category_names():
 def publish():
     '''Writes what other programs read in fanfic_tagger.json, even if never changed: the column
     names, and the plugin's vocabulary with the thresholds that decide it.'''
-    for key in ('words_column', 'chapters_column', 'complete_column'):
+    for key in ('words_column', 'chapters_column', 'complete_column', 'popularity_column', 'stats_column'):
         if key not in prefs:
             prefs[key] = prefs.defaults[key]
     vocabulary = core.vocabulary(core_prefs(), category_names())
@@ -135,6 +138,17 @@ class ConfigWidget(QWidget):
         self.complete_column = QLineEdit(prefs['complete_column'])
         self.complete_column.setToolTip('Colonne personnalisée (oui/non) : la fic est-elle terminée ? Vide : aucune.')
         f.addRow('Colonne « fic terminée » :', self.complete_column)
+        self.popularity_column = QLineEdit(prefs['popularity_column'])
+        self.popularity_column.setToolTip('Colonne personnalisée (type Note) : popularité de la fic, de 1 à 5 étoiles, '
+                                          'par rang parmi les fics du même site. Vide : aucune.')
+        f.addRow('Colonne de la popularité :', self.popularity_column)
+        self.stats_column = QLineEdit(prefs['stats_column'])
+        self.stats_column.setToolTip('Colonne personnalisée (texte) : chiffres des lecteurs, « kudos 288 · bookmarks 87 · '
+                                     'commentaires 100 » (AO3) ou « favs · follows · reviews » (FanFiction.net).')
+        f.addRow('Colonne des statistiques :', self.stats_column)
+        self.popularity_after_import = QCheckBox('Après un import, lire la popularité des fics ajoutées (AO3 : en arrière-plan)')
+        self.popularity_after_import.setChecked(prefs['popularity_after_import'])
+        f.addRow('', self.popularity_after_import)
 
         self.default_publisher = QLineEdit(prefs['default_publisher'])
         self.default_publisher.setPlaceholderText('vide : ne rien remplir')
@@ -280,6 +294,9 @@ class ConfigWidget(QWidget):
         prefs['words_column'] = self.words_column.text().strip()
         prefs['chapters_column'] = self.chapters_column.text().strip()
         prefs['complete_column'] = self.complete_column.text().strip()
+        prefs['popularity_column'] = self.popularity_column.text().strip()
+        prefs['stats_column'] = self.stats_column.text().strip()
+        prefs['popularity_after_import'] = self.popularity_after_import.isChecked()
         prefs['default_publisher'] = self.default_publisher.text().strip()
         prefs['categorize'] = self.categorize.isChecked()
         prefs['category_rules'] = self.category_rules.toPlainText().strip() + '\n'

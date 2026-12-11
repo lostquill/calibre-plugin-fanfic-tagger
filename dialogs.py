@@ -549,6 +549,38 @@ def summary(plan):
     return '<br>'.join(parts)
 
 
+class PopularityReportDialog(QDialog):
+    '''The fics whose readers' numbers could not be read: title, address, why. A double click opens
+    the work's page.'''
+
+    def __init__(self, text, rows, parent=None):
+        QDialog.__init__(self, parent)
+        self.setWindowTitle(f'{NAME} : popularité')
+        l = QVBoxLayout(self)
+        l.addWidget(label(text + '.<br><br>Pour une fic réservée aux membres d\'AO3, vous pouvez recopier ses chiffres '
+                          'dans la colonne « Statistiques », sous la forme « kudos 288 · bookmarks 87 · commentaires 100 » : '
+                          'sa note est alors calculée, et elle n\'est plus listée ici. Double-clic : ouvrir la page.', self))
+        t = self.table = table(self, len(rows), ['Titre', 'Adresse', 'Raison'])
+        for i, (title, url, why) in enumerate(rows):
+            t.setItem(i, 0, text_item(title))
+            t.setItem(i, 1, text_item(url))
+            t.setItem(i, 2, text_item(why))
+        t.resizeColumnsToContents()
+        t.setColumnWidth(0, min(360, t.columnWidth(0)))
+        t.horizontalHeader().setStretchLastSection(True)
+        t.cellDoubleClicked.connect(lambda row, _: self.open(rows[row][1]))
+        l.addWidget(page(t))
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        bb.rejected.connect(self.reject)
+        l.addWidget(bb)
+        self.resize(1000, 500)
+
+    def open(self, url):
+        from calibre.gui2 import open_url
+        from qt.core import QUrl
+        open_url(QUrl(url))
+
+
 class JournalDialog(QDialog):
     '''The journal of the automatic replacements, most recent last.'''
 

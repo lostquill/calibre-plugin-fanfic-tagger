@@ -15,10 +15,10 @@ from calibre.gui2 import choose_dir, choose_files, error_dialog, info_dialog, qu
 from calibre.gui2.actions import InterfaceAction
 from qt.core import QApplication, QDialog, QMenu, QProgressDialog, Qt, QTimer, QToolButton, pyqtSignal
 
-from calibre_plugins.fanfic_tagger import core, library_pass, wordcount
+from calibre_plugins.fanfic_tagger import core, library_pass, popularity, wordcount
 from calibre_plugins.fanfic_tagger.config import category_names, core_prefs, import_folder, prefs
 from calibre_plugins.fanfic_tagger.dialogs import (
-    NAME, CategoriesDialog, JournalDialog, LibraryPassDialog, PreviewDialog, summary,
+    NAME, CategoriesDialog, JournalDialog, LibraryPassDialog, PopularityReportDialog, PreviewDialog, summary,
 )
 from calibre_plugins.fanfic_tagger.library import (
     LibraryRules, backup, journal, read_journal, set_missing_icons, write_categories,
@@ -32,6 +32,8 @@ NOTES_KEPT_PREF = 'fanfic_tagger_notes_kept'
 PASS_REFUSED_PREF = 'fanfic_tagger_pass_refused'
 # tags kept as they are though close to another one (a "Proche de" left on "garder"): not offered again
 SIMILAR_KEPT_PREF = 'fanfic_tagger_similar_kept'
+# library preference: {book id: day its AO3 page was last read for its popularity}
+POPULARITY_CHECKED_PREF = 'fanfic_tagger_popularity_checked'
 
 HTML_EXTENSIONS = ('.html', '.htm')
 # what counts as a chapter heading in an AO3 HTML download (also used for the table of contents)
@@ -136,6 +138,9 @@ class FanficTaggerAction(InterfaceAction):
     dont_add_to = frozenset(['context-menu-device'])
     # (emitted from Calibre's database thread, received in the interface's)
     tags_changed = pyqtSignal(object)
+    # (a Calibre job's end, received in the interface's thread)
+    popularity_ready = pyqtSignal(object)
+    stats_changed = pyqtSignal()
 
     def genesis(self):
         icon = get_icons('images/icon.png', NAME)  # noqa: F821 (provided by Calibre to plugin modules)
@@ -154,6 +159,8 @@ class FanficTaggerAction(InterfaceAction):
         m.addSeparator()
         self.create_menu_action(m, 'fanfic-tagger-library', 'Appliquer les règles à toute la bibliothèque…',
                                 icon='edit-redo.png', triggered=self.apply_to_library)
+        self.create_menu_action(m, 'fanfic-tagger-popularity', 'Mettre à jour la popularité',
+                                icon='rating.png', triggered=lambda: self.update_popularity())
         self.create_menu_action(m, 'fanfic-tagger-journal', 'Journal des remplacements…',
                                 icon='dialog_information.png', triggered=self.show_journal)
         m.addSeparator()
@@ -163,6 +170,13 @@ class FanficTaggerAction(InterfaceAction):
         self.pending_timer.setSingleShot(True)
         self.pending_timer.timeout.connect(self.apply_rules_to_pending)
         self.tags_changed.connect(self.queue_books, type=Qt.ConnectionType.QueuedConnection)
+        self.popularity_job = None
+        self.popularity_ready.connect(self.popularity_done, type=Qt.ConnectionType.QueuedConnection)
+        # the marks follow the "Statistiques" column, filled by hand too
+        self.stars_timer = QTimer(self)
+        self.stars_timer.setSingleShot(True)
+        self.stars_timer.timeout.connect(self.refresh_stars)
+        self.stats_changed.connect(lambda: self.stars_timer.start(1500), type=Qt.ConnectionType.QueuedConnection)
         # Calibre keeps only a weak reference to a listener: this one must live as long as the action
         self.listener = self.on_db_event
 
@@ -192,6 +206,8 @@ class FanficTaggerAction(InterfaceAction):
             self.tags_changed.emit(set(data[1]))
         elif event_type == EventType.book_created and data:
             self.tags_changed.emit({data[0]})
+        elif event_type == EventType.metadata_changed and data and data[0] == prefs['stats_column']:
+            self.stats_changed.emit()
 
     def queue_books(self, ids):
         if prefs['auto_rules']:
@@ -635,6 +651,134 @@ class FanficTaggerAction(InterfaceAction):
             kept = db.pref(SIMILAR_KEPT_PREF, []) or []
             db.set_pref(SIMILAR_KEPT_PREF, sorted(set(kept) | set(tags), key=str.lower))
 
+    # ------------------------------------------------------------ popularity
+
+    def popularity_columns(self, db):
+        '''(column of the marks, column of the readers' numbers), or None for one that is missing.'''
+        return self.column(db, 'popularity_column', ('rating',)), self.column(db, 'stats_column', ('text', 'comments'))
+
+    def update_popularity(self, ids=None, quiet=False):
+        '''The readers' numbers of the fics (FanFiction.net's from their file, AO3's from the work's page,
+        read in a Calibre job, in the background), then the marks of the whole library. ids: these books
+        only (after an import); quiet: a report only when a fic could not be read.'''
+        db = self.gui.current_db.new_api
+        stars_col, stats_col = self.popularity_columns(db)
+        if not stars_col or not stats_col:
+            if not quiet:
+                error_dialog(self.gui, NAME, 'Les colonnes de la popularité sont introuvables : '
+                             f'« {prefs["popularity_column"]} » (type Note) et « {prefs["stats_column"]} » (type Texte). '
+                             'Créez-les dans Préférences → Ajouter vos propres colonnes, ou changez leur nom dans '
+                             '« Configurer… ».', show=True)
+            return
+        if self.popularity_job is not None:
+            if not quiet:
+                info_dialog(self.gui, NAME, 'La popularité est déjà en cours de mise à jour (voir les tâches de Calibre).',
+                            show=True)
+            return
+        checked = db.pref(POPULARITY_CHECKED_PREF, {}) or {}
+        book_type = core.TYPE_BOOK.lower()
+        works, ffn = [], {}
+        for book_id in (list(ids) if ids is not None else list(db.all_book_ids())):
+            if not db.has_id(book_id) or book_type in {t.lower() for t in db.field_for('tags', book_id)}:
+                continue
+            url = (db.field_for('identifiers', book_id) or {}).get('url')
+            site = popularity.site_of(url)
+            if site == popularity.SITE_FFN and not db.field_for(stats_col, book_id):
+                # (FanFiction.net's numbers are those of the book's front page)
+                _, info = self.read_book(db, book_id)
+                if info and info.get('readers'):
+                    ffn[book_id] = popularity.format_stats(info['readers'], site)
+            elif site == popularity.SITE_AO3 and popularity.due(checked, book_id):
+                works.append((book_id, db.field_for('title', book_id) or '', url))
+        if ffn:
+            db.set_field(stats_col, ffn)
+        if not works:
+            self.refresh_stars()
+            return self.popularity_report({'stats': {}, 'status': {}, 'errors': []}, [], ffn, quiet)
+        from calibre.gui2.threaded_jobs import ThreadedJob
+        job = ThreadedJob('fanfic_tagger_popularity', f'{NAME} : popularité de {len(works)} fic(s) sur AO3',
+                          popularity.fetch, (works,), {}, self.popularity_ready.emit)
+        self.popularity_job = (works, ffn, quiet)
+        self.gui.job_manager.run_threaded_job(job)
+        minutes = max(1, round(len(works) * popularity.AO3_DELAY / 60))
+        self.gui.status_bar.show_message(f'{NAME} : popularité de {len(works)} fic(s) lue sur AO3 en arrière-plan '
+                                         f'(environ {minutes} min)', 8000)
+
+    def popularity_done(self, job):
+        '''The end of the job: the numbers read are written, the marks computed again.'''
+        if self.popularity_job is None:
+            return
+        works, ffn, quiet = self.popularity_job
+        self.popularity_job = None
+        if job.failed:
+            return error_dialog(self.gui, NAME, 'La lecture de la popularité sur AO3 a échoué.',
+                                det_msg=job.details, show=True)
+        result = job.result or {'stats': {}, 'status': {}, 'errors': []}
+        db = self.gui.current_db.new_api
+        _, stats_col = self.popularity_columns(db)
+        if not stats_col:
+            return
+        written = {i: popularity.format_stats(s, popularity.SITE_AO3) for i, s in result['stats'].items() if db.has_id(i)}
+        if written:
+            db.set_field(stats_col, written)
+        checked = dict(db.pref(POPULARITY_CHECKED_PREF, {}) or {})
+        today = datetime.date.today().isoformat()
+        for book_id in result['status']:
+            checked[str(book_id)] = today
+        db.set_pref(POPULARITY_CHECKED_PREF, checked)
+        self.refresh_stars()
+        # (a fic for members whose numbers were typed by hand is not listed again)
+        result['status'] = {i: s for i, s in result['status'].items()
+                            if not (s == popularity.RESTRICTED and db.has_id(i) and db.field_for(stats_col, i))}
+        self.popularity_report(result, works, ffn, quiet)
+
+    def refresh_stars(self):
+        '''The marks of the whole library, from the "Statistiques" column: written where they changed.'''
+        db = self.gui.current_db.new_api
+        stars_col, stats_col = self.popularity_columns(db)
+        if not stars_col or not stats_col:
+            return
+        ids = list(db.all_book_ids())
+        identifiers, texts = db.all_field_for('identifiers', ids), db.all_field_for(stats_col, ids)
+        stats = {}
+        for book_id in ids:
+            site = popularity.site_of((identifiers.get(book_id) or {}).get('url'))
+            numbers = popularity.parse_stats(texts.get(book_id) or '')
+            if site and numbers:
+                stats[book_id] = (site, numbers)
+        marks = popularity.stars(stats)
+        current = db.all_field_for(stars_col, ids)
+        # (Calibre keeps a mark in half stars: 5 stars is 10)
+        new = {i: marks[i] * 2 if i in marks else None for i in ids
+               if (marks[i] * 2 if i in marks else None) != (current.get(i) or None)}
+        if new:
+            db.set_field(stars_col, new)
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(new))
+
+    def popularity_report(self, result, works, ffn, quiet):
+        '''What the update did; the fics that could not be read, with their address, in a window.'''
+        by_id = {w[0]: w for w in works}
+        problems = [(by_id[i][1], by_id[i][2], popularity.STATUS_LABELS[s])
+                    for i, s in result['status'].items() if s != popularity.OK and i in by_id]
+        problems += [(title, url, f'erreur : {why}') for _, title, url, why in result['errors']]
+        left = len(works) - len(result['status']) - len(result['errors'])
+        parts = [f"{len(result['stats'])} fic(s) AO3 mises à jour sur {len(works)} à lire"] if works else []
+        if ffn:
+            parts.append(f'{len(ffn)} fic(s) FanFiction.net (chiffres de leur fichier)')
+        if left > 0:
+            why = f"arrêt : {result['stopped']}" if result.get('stopped') else 'tâche arrêtée'
+            parts.append(f'{left} fic(s) non lues ({why}) : elles le seront à la prochaine mise à jour')
+        if problems:
+            parts.append(f'{len(problems)} fic(s) sans chiffres, listées ci-dessous')
+        text = ' ; '.join(parts) or 'Rien à mettre à jour : les chiffres de toutes les fics ont moins d\'un mois.'
+        journal([f'popularité : {text}'] + [f'popularité : {t} ({u}) : {why}' for t, u, why in problems])
+        if problems:
+            PopularityReportDialog(text, problems, self.gui).exec()
+        elif quiet:
+            self.gui.status_bar.show_message(f'{NAME} : {text}', 8000)
+        else:
+            info_dialog(self.gui, NAME, text, show=True)
+
     # ------------------------------------------------------------ tag categories
 
     def filing_items(self, books):
@@ -837,3 +981,5 @@ class FanficTaggerAction(InterfaceAction):
         if ids:
             self.gui.library_view.select_rows(ids, using_ids=True)
             self.tag_books(ids)
+            if prefs['popularity_after_import']:
+                self.update_popularity(ids, quiet=True)

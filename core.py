@@ -125,7 +125,7 @@ def _int(s):
 def empty_info():
     return {'source': None, 'rating': None, 'relationships': [], 'relationships_certain': True, 'keywords': [],
             'year': None, 'words': None, 'chapters': None, 'chapters_planned': None, 'complete': None,
-            'tag_fields': {}, 'url': None, 'url_site': None}
+            'tag_fields': {}, 'url': None, 'url_site': None, 'readers': None}
 
 
 # the page of a work on the sites fics come from: (site, pattern, address written from the match);
@@ -267,7 +267,10 @@ def read_markup(first_pages, opf=''):
         info['words'] = _int(m.group(1))
     _read_chapters(info, preface, text, first_pages)
 
-    # --- fanfiction.net: "Rated: Fiction T - ... - Characters: Hermione G., Draco M. - ..."
+    # --- fanfiction.net: "Rated: Fiction T - ... - Reviews: 619 - Favs: 682 - Follows: 810 - ..."
+    readers = {k.lower(): _int(n) for k, n in re.findall(r'\b(Reviews|Favs|Follows):\s*(\d[\d,.]*)', text)}
+    if readers:
+        info['readers'] = {k: readers.get(k, 0) for k in ('favs', 'follows', 'reviews')}
     if info['rating'] is None:
         m = re.search(r'Rated:\s*(?:Fiction\s+)?(K\+|K|T|MA|M)(?![\w+])', text)
         if m:
