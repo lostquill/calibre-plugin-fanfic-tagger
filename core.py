@@ -462,6 +462,50 @@ def book_length_tag(words, prefs):
     return length_tag(words, None, None, prefs) if words else ''
 
 
+# authors written otherwise, merged into one ("Reference = variant | variant"; a reference holding
+# " & " is several authors, as Calibre writes them)
+DEFAULT_AUTHOR_ALIASES = '''# Auteurs écrits autrement : Référence = variante | variante
+# « A & B » en référence : plusieurs auteurs
+Lyla Mars = Mars Lyla
+malfoyesque = malfoyesque (PearlBracelet)
+smokybaltic & ectoheart = smokybaltic ectoheart
+'''
+
+
+def fix_authors(authors, book_type=None, aliases=None, known=()):
+    '''(the book's authors as they should be, [(old, new)]). Calibre turns the commas of a name into
+    "|": "HeyJude19| mightbewriting| niffizzle" is three authors, "Atwood| Margaret" a published book's
+    "Margaret Atwood"; an orphaned work's "pseud (orphan_account)" is its pseud; aliases: {variant in
+    lower case: reference} (rules.parse_aliases); known: the library's authors, whose spelling a name
+    written with other capitals takes ("senlinyu" -> "Senlinyu").'''
+    aliases = aliases or {}
+    spelled = {k.lower(): k for k in known}
+
+    def one(name):
+        name = ' '.join(name.split())
+        if name.lower() in aliases:
+            return [a.strip() for a in aliases[name.lower()].split(' & ') if a.strip()]
+        m = re.fullmatch(r'(?i)(.+?)\s*\(orphan_account\)', name)
+        if m:
+            return one(m.group(1))
+        if '|' in name:
+            parts = [p.strip() for p in name.split('|') if p.strip()]
+            if book_type == TYPE_BOOK and len(parts) == 2:
+                return one(f'{parts[1]} {parts[0]}')
+            return [a for p in parts for a in one(p)]
+        return [name]
+    result, changes = [], []
+    for name in authors:
+        new = one(name)
+        if new != [name]:
+            new = [spelled.get(a.lower(), a) for a in new]
+            changes.append((name, ' & '.join(new)))
+        for a in new:
+            if a.lower() not in {r.lower() for r in result}:
+                result.append(a)
+    return result, changes
+
+
 def missing_publisher(publisher, book_type, default):
     '''Publisher to give to the book, or '' to leave it alone. Only a "Book" without any
     publisher gets the default one.'''

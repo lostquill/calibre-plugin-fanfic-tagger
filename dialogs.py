@@ -347,7 +347,7 @@ class LibraryPassDialog(QDialog):
         l.addWidget(label(summary(plan) + '<br>Rien n\'est écrit avant <b>Appliquer</b>. Décochez un livre pour ne pas y toucher.', self))
         tabs = QTabWidget(self)
         t = self.table = table(self, len(books), ['', 'Titre', 'Auteur', 'Remplacements', 'Mots', 'Longueur', 'Adresse',
-                                                  'Remarques'])
+                                                  'Auteurs corrigés', 'Remarques'])
         for i, b in enumerate(books):
             t.setItem(i, 0, check_item())
             words = f"{b['words_new']:,}".replace(',', ' ') if b['words_new'] else ''
@@ -358,7 +358,8 @@ class LibraryPassDialog(QDialog):
             t.setItem(i, 4, text_item(words))
             t.setItem(i, 5, text_item(length))
             t.setItem(i, 6, text_item(b.get('url_new') or ''))
-            t.setItem(i, 7, text_item(b['note']))
+            t.setItem(i, 7, text_item('\n'.join(f'{o} → {n}' for o, n in b.get('author_changes') or [])))
+            t.setItem(i, 8, text_item(b['note']))
         t.resizeColumnsToContents()
         t.setColumnWidth(1, min(320, max(160, t.columnWidth(1))))
         t.setColumnWidth(2, min(160, t.columnWidth(2)))
@@ -532,6 +533,8 @@ def summary(plan):
                      + (f" (dont {c['default_language']} avec la langue par défaut)" if c.get('default_language') else ''))
     if c.get('length'):
         parts.append(f"{c['length']} tag(s) de longueur posé(s)")
+    if c.get('authors'):
+        parts.append(f"{c['authors']} livre(s) aux auteurs corrigés (coauteurs séparés, noms fusionnés)")
     sites = sorted(((k.split(':', 1)[1], n) for k, n in c.items() if k.startswith('url_site:') and n), key=lambda x: -x[1])
     if sites or c.get('url_none'):
         parts.append(f"{c.get('url', 0)} adresse(s) de l'œuvre ajoutée(s)"

@@ -36,6 +36,7 @@ prefs.defaults['category_rules'] = (        # the user's own rules, before the b
     '# Une règle par ligne : motif = Catégorie. Le motif est une expression régulière, sans tenir compte des majuscules.\n'
     '# Exemple : ^Hogwarts \\w+ Year$ = Setting\n')
 prefs.defaults['aliases'] = rules.DEFAULT_ALIASES            # spelling variants -> reference form
+prefs.defaults['author_aliases'] = core.DEFAULT_AUTHOR_ALIASES  # authors written otherwise -> one name
 prefs.defaults['fandom_precisions'] = rules.DEFAULT_FANDOM_PRECISIONS  # removed from the characters' names
 prefs.defaults['fandom_everywhere'] = rules.DEFAULT_FANDOM_EVERYWHERE  # removed from every tag
 prefs.defaults['fandom_exceptions'] = rules.DEFAULT_FANDOM_EXCEPTIONS  # characters whose precision is kept
@@ -242,6 +243,11 @@ class ConfigWidget(QWidget):
                                     '(FanFicFare, « Télécharger les métadonnées »…)')
         self.auto_rules.setChecked(prefs['auto_rules'])
         v.addWidget(self.auto_rules)
+        v.addWidget(note('Auteurs écrits autrement, un nom de référence par ligne : <b>Référence = variante | variante</b> '
+                         '(« A &amp; B » en référence : plusieurs auteurs). Les coauteurs collés par Calibre '
+                         '(« A| B| C ») sont toujours séparés, et « Nom| Prénom » d\'un Ebook remis à l\'endroit.'))
+        self.author_aliases = text_box(prefs['author_aliases'], 70)
+        v.addWidget(self.author_aliases)
         return w
 
     def categories_tab(self):
@@ -304,6 +310,7 @@ class ConfigWidget(QWidget):
         prefs['long_max'] = max(self.long_max.value(), self.short_max.value())
         prefs['ships'] = self.ships.toPlainText().strip() + '\n'
         prefs['aliases'] = self.aliases.toPlainText().strip() + '\n'
+        prefs['author_aliases'] = self.author_aliases.toPlainText().strip() + '\n'
         prefs['fandom_precisions'] = self.precisions.toPlainText().strip() + '\n'
         prefs['fandom_exceptions'] = self.exceptions.toPlainText().strip() + '\n'
         prefs['fandom_everywhere'] = '\n'.join(x.strip() for x in self.everywhere.text().split('|') if x.strip()) + '\n'

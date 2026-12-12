@@ -15,7 +15,7 @@ from calibre.gui2 import choose_dir, choose_files, error_dialog, info_dialog, qu
 from calibre.gui2.actions import InterfaceAction
 from qt.core import QApplication, QDialog, QMenu, QProgressDialog, Qt, QTimer, QToolButton, pyqtSignal
 
-from calibre_plugins.fanfic_tagger import core, library_pass, popularity, wordcount
+from calibre_plugins.fanfic_tagger import core, library_pass, popularity, rules, wordcount
 from calibre_plugins.fanfic_tagger.config import category_names, core_prefs, import_folder, prefs
 from calibre_plugins.fanfic_tagger.dialogs import (
     NAME, CategoriesDialog, JournalDialog, LibraryPassDialog, PopularityReportDialog, PreviewDialog, summary,
@@ -291,6 +291,7 @@ class FanficTaggerAction(InterfaceAction):
         for book_id in ids:
             books.append({'id': book_id, 'title': db.field_for('title', book_id) or '',
                           'authors': ' & '.join(db.field_for('authors', book_id) or ()),
+                          'author_list': list(db.field_for('authors', book_id) or ()),
                           'tags': list(db.field_for('tags', book_id)),
                           'words': db.field_for(col, book_id) if col else None,
                           'chapters': db.field_for(chapters_col, book_id) if chapters_col else None})
@@ -326,7 +327,7 @@ class FanficTaggerAction(InterfaceAction):
         similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
         plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
                                  refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
-                                 urls=urls)
+                                 urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']))
         if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
                 and not plan['similar']:
             # (the icons and the names are still made right: a pass may have stopped before them)
@@ -350,7 +351,7 @@ class FanficTaggerAction(InterfaceAction):
             plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
                                      guess=guess, kept_notes=kept, refused=refused,
                                      similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
-                                     urls=urls)
+                                     urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']))
         # a category decided ahead (tag_roles) and changed in the preview: the new choice lasts
         roles, by_name = dict(prefs['tag_roles']), {v: k for k, v in names.items()}
         for t, c in targets.items():
@@ -387,8 +388,11 @@ class FanficTaggerAction(InterfaceAction):
         tags = {b['id']: b['after'] for b in plan['books'] if b['after'] != b['tags']}
         words = {b['id']: b['words_new'] for b in plan['books'] if b['words_new']}
         addresses = self.with_url(db, {b['id']: b['url_new'] for b in plan['books'] if b.get('url_new')})
+        authors = {b['id']: b['authors_new'] for b in plan['books'] if b.get('authors_new')}
         if tags:
             db.set_field('tags', tags)
+        if authors:
+            db.set_field('authors', authors)
         if addresses:
             db.set_field('identifiers', addresses)
         if words and col:
@@ -398,8 +402,8 @@ class FanficTaggerAction(InterfaceAction):
             write_categories(self.gui, changed, plan['renames'])
         set_missing_icons(self.gui, self, names)
         prefs['category_names_applied'] = dict(names)
-        if tags or words or addresses:
-            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words) | set(addresses))
+        if tags or words or addresses or authors:
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words) | set(addresses) | set(authors))
         self.gui.tags_view.recount()
         report = self.report(plan, saved)
         journal(['toute la bibliothèque : ' + line for line in report.split('\n')])
@@ -418,6 +422,8 @@ class FanficTaggerAction(InterfaceAction):
                 lines.append(f"{b['title']} : longueur {b['length'][0] or '—'} → {b['length'][1]}")
             if b.get('url_new'):
                 lines.append(f"{b['title']} : adresse {b['url_new']}")
+            for old, new in b.get('author_changes') or []:
+                lines.append(f"{b['title']} : auteur {old} → {new}")
         for old, new in plan['renames']:
             lines.append(f'catégorie renommée : {old} → {new}')
         for tag, source, target in plan['moves']:
@@ -549,6 +555,11 @@ class FanficTaggerAction(InterfaceAction):
             publisher = core.missing_publisher(mi.publisher, result['type'], prefs['default_publisher'])
             if publisher:
                 result['notes'].append(f'éditeur ajouté : {publisher}')
+            # the authors: co-authors stuck in one name split, names written otherwise merged
+            _, author_changes = core.fix_authors(list(mi.authors or ()), result['type'],
+                                                 rules.parse_aliases(prefs['author_aliases']))
+            for old, new in author_changes:
+                result['notes'].append(f'auteur : {old} → {new}')
             # the address of the work, for a fic that has none yet
             if (mi.identifiers or {}).get('url'):
                 result['url'] = None
@@ -561,6 +572,7 @@ class FanficTaggerAction(InterfaceAction):
                 if old.lower() in tag_fields:
                     tag_fields.setdefault(new.lower(), tag_fields[old.lower()])
             rows.append({'id': book_id, 'title': mi.title or '', 'authors': ' & '.join(mi.authors or ()),
+                         'author_list': list(mi.authors or ()),
                          'publisher': mi.publisher, 'tags': existing['tags'], 'normalized': normalized,
                          'changes': changes, 'result': result, 'tag_fields': tag_fields})
         progress.setValue(len(ids))
@@ -597,7 +609,9 @@ class FanficTaggerAction(InterfaceAction):
         merged = {t.lower(): new for t, new in merges.items()}
         col = self.words_column(db)
         columns = self.chapter_columns(db)
-        tags, words, publishers, addresses = {}, {}, {}, {}
+        tags, words, publishers, addresses, authors = {}, {}, {}, {}, {}
+        author_aliases = rules.parse_aliases(prefs['author_aliases'])
+        known_authors = db.all_field_names('authors')
         values = {key: {} for key in columns}
         books = []  # (final tags, AO3 fields, replacements) of each book, for the categories
         lines = []
@@ -619,6 +633,10 @@ class FanficTaggerAction(InterfaceAction):
             # (not for a book typed as published in the preview)
             if res.get('url') and chosen['type'] != core.TYPE_BOOK:
                 addresses[row['id']] = res['url']
+            fixed, author_changes = core.fix_authors(row['author_list'], chosen['type'], author_aliases, known_authors)
+            if author_changes:
+                authors[row['id']] = fixed
+                lines += [f"{row['title']} : auteur {old} → {new}" for old, new in author_changes]
             if col and res['words_exact'] and core.is_new(res['words'], db.field_for(col, row['id'])):
                 words[row['id']] = res['words']
             for key, column in columns.items():
@@ -633,7 +651,9 @@ class FanficTaggerAction(InterfaceAction):
         addresses = self.with_url(db, addresses)
         if addresses:
             db.set_field('identifiers', addresses)
-        changed = set(tags) | set(words) | set(publishers) | set(addresses)
+        if authors:
+            db.set_field('authors', authors)
+        changed = set(tags) | set(words) | set(publishers) | set(addresses) | set(authors)
         for key, column in columns.items():
             if values[key]:
                 db.set_field(column, values[key])

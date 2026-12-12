@@ -176,6 +176,21 @@ class ReadEpub(unittest.TestCase):
         _, r = self.tags({'a.xhtml': ao3_preface(published='2012-03-04')}, existing={'tags': ['Modern Fic']})
         self.assertEqual(r['era'], 'Old Fic')                           # more recent than the site's date: corrected
 
+    def test_fix_authors(self):
+        aliases = {'mars lyla': 'Lyla Mars', 'smokybaltic ectoheart': 'smokybaltic & ectoheart'}
+        fix = core.fix_authors
+        self.assertEqual(fix(['HeyJude19| mightbewriting| niffizzle'], 'Fanfiction')[0], ['HeyJude19', 'mightbewriting', 'niffizzle'])
+        self.assertEqual(fix(['Atwood| Margaret'], core.TYPE_BOOK), (['Margaret Atwood'], [('Atwood| Margaret', 'Margaret Atwood')]))
+        self.assertEqual(fix(['Mars Lyla'], core.TYPE_BOOK, aliases)[0], ['Lyla Mars'])
+        self.assertEqual(fix(['smokybaltic ectoheart'], None, aliases)[0], ['smokybaltic', 'ectoheart'])
+        self.assertEqual(fix(['mymelo1991 (orphan_account)'])[0], ['mymelo1991'])
+        # a pseud of someone else stays; nothing to change, no change
+        self.assertEqual(fix(['RiddleMe_Nott (KLaColeReads)', 'KLaColeReads']), (['RiddleMe_Nott (KLaColeReads)', 'KLaColeReads'], []))
+        # the library's spelling
+        self.assertEqual(fix(['Lilian_Silver| senlinyu'], known=['Senlinyu'])[0], ['Lilian_Silver', 'Senlinyu'])
+        # a co-author already there is not doubled
+        self.assertEqual(fix(['Ada_P_Rix', 'Ada_P_Rix| Nadiapolyakova (Rijaya83)'])[0], ['Ada_P_Rix', 'Nadiapolyakova (Rijaya83)'])
+
     def test_source_url(self):
         ao3 = ('<p>Posted originally on the <a href="http://archiveofourown.org/">Archive of Our Own</a> at '
                '<a href="http://archiveofourown.org/works/123">http://archiveofourown.org/works/123</a>.</p>'
