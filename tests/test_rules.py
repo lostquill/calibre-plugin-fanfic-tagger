@@ -480,6 +480,18 @@ class LibraryPass(unittest.TestCase):
         self.assertEqual([(b['id'], b['url_new']) for b in p['books']], [(1, 'https://archiveofourown.org/works/1')])
         self.assertEqual((p['counts']['url'], p['counts']['url_site:AO3'], p['counts']['url_none']), (1, 1, 1))
 
+    def test_pass_sorts(self):
+        r = rules.TagRules('', CHARACTERS)
+        books = [{'id': 1, 'title': 'The A', 'authors': 'X', 'author_list': ['X'], 'tags': [], 'words': None},
+                 {'id': 2, 'title': 'B', 'authors': 'A, B', 'author_list': ['A, B'], 'tags': [], 'words': None}]
+        sorts = {1: {'sort': ('The A', 'A, The')}, 2: {'author_sort': ('A, B', 'A & B')}}
+        names = core.category_names({})
+        p = library_pass.plan(books, {}, r, names, names, {'short_max': 50000, 'long_max': 250000}, sorts=sorts)
+        got = {b['id']: b['sort_new'] for b in p['books']}
+        self.assertEqual(got[1], {'sort': ('The A', 'A, The')})
+        self.assertEqual(got[2], {})   # its authors change: Calibre writes their sort itself
+        self.assertEqual(p['counts']['sorts'], 1)
+
     def test_false_fandoms(self):
         r = rules.TagRules('Dramione = Dramione - Fandom | Hermione/Draco - Fandom\nDraco Malfoy = Draco Malfoy - Fandom', CHARACTERS)
         books = [{'id': 1, 'title': 'A', 'authors': '', 'tags': ['Dramione - Fandom', 'Draco Malfoy - Fandom'], 'words': None},

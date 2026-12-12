@@ -473,8 +473,8 @@ smokybaltic & ectoheart = smokybaltic ectoheart
 
 
 def fix_authors(authors, book_type=None, aliases=None, known=()):
-    '''(the book's authors as they should be, [(old, new)]). Calibre turns the commas of a name into
-    "|": "HeyJude19| mightbewriting| niffizzle" is three authors, "Atwood| Margaret" a published book's
+    '''(the book's authors as they should be, [(old, new)]). A comma in a name (stored by Calibre as
+    "|", given back as a comma): "HeyJude19, mightbewriting, niffizzle" is three authors, "Atwood| Margaret" a published book's
     "Margaret Atwood"; an orphaned work's "pseud (orphan_account)" is its pseud; aliases: {variant in
     lower case: reference} (rules.parse_aliases); known: the library's authors, whose spelling a name
     written with other capitals takes ("senlinyu" -> "Senlinyu").'''
@@ -488,8 +488,8 @@ def fix_authors(authors, book_type=None, aliases=None, known=()):
         m = re.fullmatch(r'(?i)(.+?)\s*\(orphan_account\)', name)
         if m:
             return one(m.group(1))
-        if '|' in name:
-            parts = [p.strip() for p in name.split('|') if p.strip()]
+        if '|' in name or ',' in name:
+            parts = [p.strip() for p in re.split(r'[|,]', name) if p.strip()]
             if book_type == TYPE_BOOK and len(parts) == 2:
                 return one(f'{parts[1]} {parts[0]}')
             return [a for p in parts for a in one(p)]

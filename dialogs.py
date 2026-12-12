@@ -17,6 +17,8 @@ FAMILY_COLUMNS = {C_TYPE: 'type', C_SHIP: 'ship', C_RATING: 'rating', C_LENGTH: 
 BOOK_UNUSED = ('ship', 'rating', 'era')
 # the replacements written out in a cell, beyond which only their number is
 SHOWN_CHANGES = 2
+# the "Tri par" fields of Calibre
+SORT_LABELS = {'sort': 'tri par titre', 'author_sort': 'tri par auteur'}
 
 
 def changes_text(changes):
@@ -359,7 +361,8 @@ class LibraryPassDialog(QDialog):
             t.setItem(i, 5, text_item(length))
             t.setItem(i, 6, text_item(b.get('url_new') or ''))
             t.setItem(i, 7, text_item('\n'.join(f'{o} → {n}' for o, n in b.get('author_changes') or [])))
-            t.setItem(i, 8, text_item(b['note']))
+            sorts = [f"{SORT_LABELS[f]} : {old} → {new}" for f, (old, new) in (b.get('sort_new') or {}).items()]
+            t.setItem(i, 8, text_item('\n'.join([b['note']] * bool(b['note']) + sorts)))
         t.resizeColumnsToContents()
         t.setColumnWidth(1, min(320, max(160, t.columnWidth(1))))
         t.setColumnWidth(2, min(160, t.columnWidth(2)))
@@ -535,6 +538,8 @@ def summary(plan):
         parts.append(f"{c['length']} tag(s) de longueur posé(s)")
     if c.get('authors'):
         parts.append(f"{c['authors']} livre(s) aux auteurs corrigés (coauteurs séparés, noms fusionnés)")
+    if c.get('sorts'):
+        parts.append(f"{c['sorts']} livre(s) au « Tri par titre » ou « Tri par auteur » remis comme Calibre l'écrit")
     sites = sorted(((k.split(':', 1)[1], n) for k, n in c.items() if k.startswith('url_site:') and n), key=lambda x: -x[1])
     if sites or c.get('url_none'):
         parts.append(f"{c.get('url', 0)} adresse(s) de l'œuvre ajoutée(s)"

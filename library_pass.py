@@ -285,7 +285,7 @@ def chained(moves):
 
 
 def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(), guess=None, kept_notes=(),
-         refused=(), similar_kept=(), assigned=None, merges_ahead=None, urls=None, author_aliases=None):
+         refused=(), similar_kept=(), assigned=None, merges_ahead=None, urls=None, author_aliases=None, sorts=None):
     '''What the pass would do. books: [{'id', 'title', 'authors', 'tags', 'words', 'chapters'}] (every
     book of the library); categories: {name: [tags]}; names: {role: wanted name}; applied: {role:
     name in Calibre}; counted: {book id: (words, language, by default)} for the books without words.
@@ -293,7 +293,9 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
     kept_notes: tags that look like authors' notes, left where they are on purpose; refused: tags left
     in no category on purpose; similar_kept: tags kept as they are though close to another; urls: {book
     id: (address, site) or (None, None)} for the books without a "url" identifier, read in their file;
-    author_aliases: {variant in lower case: reference} for the authors (a book's 'author_list').
+    author_aliases: {variant in lower case: reference} for the authors (a book's 'author_list');
+    sorts: {book id: {'sort' or 'author_sort': (as it is, as Calibre would write it)}} (the "Tri par"
+    fields Calibre shows in red).
     Returns a dict: 'books' (those with something to write), 'renames', 'categories', 'moves', 'counts'.'''
     core = _core()
     counted = counted or {}
@@ -357,7 +359,10 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
                                                        known_authors)
         if not author_changes:
             authors_new = None
-        if changes or words_new or length or url_new or authors_new:
+        # the sort fields that differ from what Calibre would write (new authors: Calibre writes theirs)
+        sort_new = {f: v for f, v in ((sorts or {}).get(book['id']) or {}).items()
+                    if not (authors_new and f == 'author_sort')}
+        if changes or words_new or length or url_new or authors_new or sort_new:
             for _, _, kind in changes:
                 counts[kind] += 1
             counts['words'] += bool(words_new)
@@ -365,8 +370,10 @@ def plan(books, categories, rules, names, applied, prefs, counted=None, skip=(),
             counts['default_language'] += bool(note)
             counts['url'] += bool(url_new)
             counts['authors'] += bool(authors_new)
+            counts['sorts'] += bool(sort_new)
             result.append(dict(book, after=tags, changes=changes, words_new=words_new, length=length, note=note,
-                               url_new=url_new, authors_new=authors_new, author_changes=author_changes))
+                               url_new=url_new, authors_new=authors_new, author_changes=author_changes,
+                               sort_new=sort_new))
     cats, moves = file_tags(categories, all_tags, all_changes, rules, names, guess)
     notes, notes_doubtful = author_notes(cats, all_tags, names, rules, kept_notes)
     noted = {t.lower() for t, _ in notes + notes_doubtful}

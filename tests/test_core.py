@@ -181,6 +181,9 @@ class ReadEpub(unittest.TestCase):
         fix = core.fix_authors
         self.assertEqual(fix(['HeyJude19| mightbewriting| niffizzle'], 'Fanfiction')[0], ['HeyJude19', 'mightbewriting', 'niffizzle'])
         self.assertEqual(fix(['Atwood| Margaret'], core.TYPE_BOOK), (['Margaret Atwood'], [('Atwood| Margaret', 'Margaret Atwood')]))
+        # (as Calibre gives them back: with commas)
+        self.assertEqual(fix(['HeyJude19, mightbewriting, niffizzle'], 'Fanfiction')[0], ['HeyJude19', 'mightbewriting', 'niffizzle'])
+        self.assertEqual(fix(['Tartt, Donna'], core.TYPE_BOOK)[0], ['Donna Tartt'])
         self.assertEqual(fix(['Mars Lyla'], core.TYPE_BOOK, aliases)[0], ['Lyla Mars'])
         self.assertEqual(fix(['smokybaltic ectoheart'], None, aliases)[0], ['smokybaltic', 'ectoheart'])
         self.assertEqual(fix(['mymelo1991 (orphan_account)'])[0], ['mymelo1991'])

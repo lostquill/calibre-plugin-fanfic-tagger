@@ -18,7 +18,7 @@ from qt.core import QApplication, QDialog, QMenu, QProgressDialog, Qt, QTimer, Q
 from calibre_plugins.fanfic_tagger import core, library_pass, popularity, rules, wordcount
 from calibre_plugins.fanfic_tagger.config import category_names, core_prefs, import_folder, prefs
 from calibre_plugins.fanfic_tagger.dialogs import (
-    NAME, CategoriesDialog, JournalDialog, LibraryPassDialog, PopularityReportDialog, PreviewDialog, summary,
+    NAME, SORT_LABELS, CategoriesDialog, JournalDialog, LibraryPassDialog, PopularityReportDialog, PreviewDialog, summary,
 )
 from calibre_plugins.fanfic_tagger.library import (
     LibraryRules, backup, journal, read_journal, set_missing_icons, write_categories,
@@ -295,6 +295,8 @@ class FanficTaggerAction(InterfaceAction):
                           'tags': list(db.field_for('tags', book_id)),
                           'words': db.field_for(col, book_id) if col else None,
                           'chapters': db.field_for(chapters_col, book_id) if chapters_col else None})
+        # the "Tri par" fields that differ from what Calibre would write (shown in red in its editor)
+        sorts = self.sort_fixes(db, ids)
         # the fanfics without the address of their work: the one their file gives
         urls = self.urls_of(db, books)
         if urls is None:
@@ -327,7 +329,7 @@ class FanficTaggerAction(InterfaceAction):
         similar_kept = db.pref(SIMILAR_KEPT_PREF, []) or []
         plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, guess=guess, kept_notes=kept,
                                  refused=refused, similar_kept=similar_kept, assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
-                                 urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']))
+                                 urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']), sorts=sorts)
         if not plan['books'] and not plan['renames'] and not plan['moves'] and not plan['author_notes'] \
                 and not plan['similar']:
             # (the icons and the names are still made right: a pass may have stopped before them)
@@ -351,7 +353,7 @@ class FanficTaggerAction(InterfaceAction):
             plan = library_pass.plan(books, lr.categories, lr.rules, names, applied, cp, counted, skip=skipped,
                                      guess=guess, kept_notes=kept, refused=refused,
                                      similar_kept=db.pref(SIMILAR_KEPT_PREF, []) or [], assigned=prefs['tag_roles'], merges_ahead=prefs['proposed_merges'],
-                                     urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']))
+                                     urls=urls, author_aliases=rules.parse_aliases(prefs['author_aliases']), sorts=sorts)
         # a category decided ahead (tag_roles) and changed in the preview: the new choice lasts
         roles, by_name = dict(prefs['tag_roles']), {v: k for k, v in names.items()}
         for t, c in targets.items():
@@ -393,6 +395,8 @@ class FanficTaggerAction(InterfaceAction):
             db.set_field('tags', tags)
         if authors:
             db.set_field('authors', authors)
+        sorts = {b['id']: b['sort_new'] for b in plan['books'] if b.get('sort_new')}
+        self.write_sorts(db, sorts)
         if addresses:
             db.set_field('identifiers', addresses)
         if words and col:
@@ -402,8 +406,9 @@ class FanficTaggerAction(InterfaceAction):
             write_categories(self.gui, changed, plan['renames'])
         set_missing_icons(self.gui, self, names)
         prefs['category_names_applied'] = dict(names)
-        if tags or words or addresses or authors:
-            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(set(tags) | set(words) | set(addresses) | set(authors))
+        if tags or words or addresses or authors or sorts:
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit(
+                set(tags) | set(words) | set(addresses) | set(authors) | set(sorts))
         self.gui.tags_view.recount()
         report = self.report(plan, saved)
         journal(['toute la bibliothèque : ' + line for line in report.split('\n')])
@@ -424,11 +429,40 @@ class FanficTaggerAction(InterfaceAction):
                 lines.append(f"{b['title']} : adresse {b['url_new']}")
             for old, new in b.get('author_changes') or []:
                 lines.append(f"{b['title']} : auteur {old} → {new}")
+            for field, (old, new) in (b.get('sort_new') or {}).items():
+                lines.append(f"{b['title']} : {SORT_LABELS[field]} {old} → {new}")
         for old, new in plan['renames']:
             lines.append(f'catégorie renommée : {old} → {new}')
         for tag, source, target in plan['moves']:
             lines.append(f'catégorie : {tag} {source or "—"} → {target or "(retiré)"}')
         return '\n'.join(lines)
+
+    def sort_fixes(self, db, ids):
+        '''{book id: {'sort' or 'author_sort': (as it is, as Calibre would write it)}}: the "Tri par
+        titre" (from the title, in the book's language) and "Tri par auteur" (from its authors' own sort)
+        that Calibre's editor would show in red.'''
+        from calibre.ebooks.metadata import title_sort
+        fixes = {}
+        for book_id in ids:
+            if not db.has_id(book_id):
+                continue
+            langs = db.field_for('languages', book_id)
+            wanted = {'sort': title_sort(db.field_for('title', book_id) or '', lang=langs[0] if langs else None),
+                      'author_sort': db.author_sort_from_authors(db.field_for('authors', book_id))}
+            fix = {f: (db.field_for(f, book_id), v) for f, v in wanted.items() if v and db.field_for(f, book_id) != v}
+            if fix:
+                fixes[book_id] = fix
+        return fixes
+
+    def write_sorts(self, db, fixes):
+        for field in ('sort', 'author_sort'):
+            values = {i: f[field][1] for i, f in fixes.items() if field in f}
+            if values:
+                db.set_field(field, values)
+
+    def sort_lines(self, db, fixes):
+        return [f"{db.field_for('title', i)} : {SORT_LABELS[f]} {old} → {new}"
+                for i, fix in fixes.items() for f, (old, new) in fix.items()]
 
     def urls_of(self, db, books):
         '''{book id: (address, site) or (None, None)} for the books that are not published ones
@@ -653,7 +687,11 @@ class FanficTaggerAction(InterfaceAction):
             db.set_field('identifiers', addresses)
         if authors:
             db.set_field('authors', authors)
-        changed = set(tags) | set(words) | set(publishers) | set(addresses) | set(authors)
+        # the "Tri par" fields, as Calibre would write them
+        sorts = self.sort_fixes(db, [row['id'] for row, _ in d.choices()])
+        self.write_sorts(db, sorts)
+        lines += self.sort_lines(db, sorts)
+        changed = set(tags) | set(words) | set(publishers) | set(addresses) | set(authors) | set(sorts)
         for key, column in columns.items():
             if values[key]:
                 db.set_field(column, values[key])
