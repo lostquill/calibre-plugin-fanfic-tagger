@@ -160,6 +160,7 @@ class ConfigWidget(QWidget):
         self.backup_folder = QLineEdit(prefs['backup_folder'])
         self.backup_folder.setToolTip('Où le passage sur toute la bibliothèque range sa copie de sécurité (la base, les '
                                       'catégories et leurs icônes, ces réglages), avant d\'écrire.')
+        self.backup_folder.setMinimumWidth(380)
         b = QPushButton('Parcourir…')
         b.clicked.connect(self.browse_backups)
         h = QHBoxLayout()
@@ -265,8 +266,14 @@ class ConfigWidget(QWidget):
             edit = QLineEdit(names[role])
             edit.setPlaceholderText(core.DEFAULT_CATEGORY_NAMES[role])
             self.names[role] = edit
-            g.addWidget(QLabel(core.CATEGORY_ROLE_LABELS[role] + ' :'), i // 2, (i % 2) * 2)
+            # (a long description wraps instead of squeezing the name's field)
+            edit.setMinimumWidth(170)
+            lbl = QLabel(core.CATEGORY_ROLE_LABELS[role] + ' :')
+            lbl.setWordWrap(True)
+            g.addWidget(lbl, i // 2, (i % 2) * 2)
             g.addWidget(edit, i // 2, (i % 2) * 2 + 1)
+        for col, stretch in ((0, 3), (1, 2), (2, 3), (3, 2)):
+            g.setColumnStretch(col, stretch)
         v.addLayout(g)
         v.addWidget(note('Règles de rangement personnelles, appliquées avant les règles intégrées : '
                          '<b>motif = Catégorie</b> (expression régulière). La catégorie doit exister dans Calibre.'))
